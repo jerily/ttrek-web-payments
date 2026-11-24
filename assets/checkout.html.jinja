@@ -9,7 +9,7 @@
   <script defer src="{{ prefix }}/assets/checkout.js"></script>
 </head>
 <body><main class="checkout">
-  <a href="{{ prefix }}">← Billing</a>
+  {% if back_url %}<a href="{{ back_url }}">← {{ back_label }}</a>{% else %}<a href="{{ prefix }}">← Billing</a>{% endif %}
   <h1>{{ title }}</h1>
   {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
   {% if credits and credits != "0" %}<p>{{ credits }} account credits</p>{% endif %}

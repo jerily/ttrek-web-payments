@@ -29,6 +29,14 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 
 The [example catalog](examples/catalog.json) uses Stripe product, price, and legacy plan IDs. Replace them with IDs from the configured Stripe account and mode. Give each offer a unique `lookup_key` or use its provider ID. Prices use integer minor units. One-time credit packs specify `metadata.credits`. Legacy entries in `plans` use `amount` and `interval`. Checkout supports fixed per-unit offers.
 
+## One-time payments for a host order
+
+A storefront can create a service with `prepare_mount -store $store -config $config -secret_config $secrets`. Matching Stripe keys can come from configuration or from `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY`. Each nonempty configuration value takes precedence over its corresponding variable. The mounted billing routes also require a webhook signing secret.
+
+Use `$service order_checkout $uid $amount $currency` in the transaction that freezes the host order. The amount is a server-calculated integer in minor currency units. Save the returned `id`. On payment submission call `$service submit $uid $id` and use its confirmation step with Stripe Elements. Retries use the same checkout and Stripe idempotency key.
+
+Call `$service payment_status $uid $id` on return or from a reconciliation worker. It verifies the Stripe intent against the checkout and returns its status. A successful settlement also verifies the received amount. An `unbound` result means the checkout has no recorded remote intent yet. If submission was interrupted, retry the original `submit` to recover it within the retry window. Passing a final `true` to `payment_status` requests cancellation of a cancelable intent. Release reserved goods once Stripe reports `canceled`.
+
 ## Checkout and events
 
 Opening checkout reserves a local quote. Submit validates Stripe Elements, checks the quote and creates the intent. Retrying the same submission reuses it. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
