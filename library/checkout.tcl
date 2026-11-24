@@ -1,7 +1,6 @@
 oo::define ::web::payments::Service {
     # Persist a local checkout quote without creating a Stripe intent or subscription.
     method checkout {uid {offerKey {}}} {
-        set account [my Account $uid]
         set kind setup
         set terms [dict create currency [dict get $config setup_currency]]
         set title "Save a payment method"
@@ -11,6 +10,19 @@ oo::define ::web::payments::Service {
             set kind [expr {[dict get $terms interval] eq "" ? "payment" : "subscription"}]
             set title [dict get $offer name]
         }
+        return [my NewCheckout $uid $kind $offerKey $title $terms]
+    }
+
+    # Host-only API. The application computes the total and freezes its order in the same transaction.
+    method order_checkout {uid amount currency} {
+        if {![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
+            error "expected a positive minor-unit amount and a lowercase currency"
+        }
+        return [my NewCheckout $uid payment {} "Order payment" [dict create amount $amount currency $currency credits 0]]
+    }
+
+    method NewCheckout {uid kind offerKey title terms} {
+        set account [my Account $uid]
         set id [::web::payments::new_id checkout]
         my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,status,created_at)
             VALUES (:id,:tenant,:account,:kind,:offer,:terms,'ready',:now)} \
@@ -67,7 +79,7 @@ oo::define ::web::payments::Service {
         if {[clock seconds] - [dict get $row created_at] >= 82800} {
             ::web::payments::fail 409 "Checkout expired. Review billing before starting another."
         }
-        if {$kind ne "setup" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
+        if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
         set customer [my Customer $account]
         set fields [list customer $customer {metadata[web_payments_order]} $order]
         switch -- $kind {
@@ -85,6 +97,32 @@ oo::define ::web::payments::Service {
         set object [$stripe $resource create -params $fields -idempotency_key $order]
         my BindRemote $order [dict get $object id]
         return [my Confirmation $kind $object]
+    }
+
+    # Read an owned one-time intent directly from Stripe, optionally canceling an unpaid intent.
+    method payment_status {uid order {cancel false}} {
+        set account [my Account $uid]
+        set params [dict create id $order account [dict get $account id]]
+        set row [lindex [my Sql {SELECT * FROM wp_orders WHERE tenant=:tenant AND account=:account
+            AND id=:id AND kind='payment'} $params] 0]
+        if {$row eq {}} {::web::payments::fail 404 "Payment not found."}
+        if {[dict get $row status] eq "paid"} {return succeeded}
+        set remote [dict getdef $row remote ""]
+        if {$remote eq ""} {return unbound}
+        set intent [$stripe payment_intents retrieve $remote]
+        set terms [dict get $row quote]
+        if {[dict get $intent id] ne $remote || [dict get $intent customer] ne [dict get $account customer] ||
+            [dict get $intent livemode] != $live || [dict getdef $intent metadata web_payments_order ""] ne $order ||
+            [dict get $intent amount] != [dict get $terms amount] || [dict get $intent currency] ne [dict get $terms currency]} {
+            ::web::payments::fail 409 "Stripe payment does not match this checkout."
+        }
+        if {$cancel && [dict get $intent status] in {requires_payment_method requires_confirmation requires_action requires_capture}} {
+            set intent [$stripe payment_intents cancel $remote -idempotency_key cancel_$order]
+        }
+        if {[dict get $intent status] eq "succeeded"} {
+            ::tpersist::db_transaction $db {my Credit $row $intent}
+        }
+        return [dict get $intent status]
     }
 
     # Apply only an enabled cancellation mode to a subscription owned by this customer.

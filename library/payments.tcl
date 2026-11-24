@@ -46,6 +46,17 @@ proc ::web::payments::checkout_fields {config} {
     return $fields
 }
 
+# Resolve each key independently so a deployment can mix configuration and environment.
+proc ::web::payments::stripe_keys {publishable secret} {
+    if {$publishable eq "" && [info exists ::env(STRIPE_PUBLISHABLE_KEY)]} {set publishable $::env(STRIPE_PUBLISHABLE_KEY)}
+    if {$secret eq "" && [info exists ::env(STRIPE_SECRET_KEY)]} {set secret $::env(STRIPE_SECRET_KEY)}
+    if {![regexp {^pk_(live|test)_.+$} $publishable -> mode] ||
+        ![regexp {^(?:sk|rk)_(live|test)_.+$} $secret -> secretMode] || $mode ne $secretMode} {
+        error "Configure matching Stripe keys or set STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY."
+    }
+    return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
+}
+
 oo::class create ::web::payments::Service {
     variable db tenant users config stripe webhookSecret fileOffers checkoutFields live prefix aead mac ownedKeys
 
@@ -79,13 +90,11 @@ oo::class create ::web::payments::Service {
             if {$mode ni {immediate period_end}} {error "unknown cancellation mode: $mode"}
         }
         set secrets [::web::core::options {stripe_secret_key {} stripe_webhook_secret {} aead_keyset {} mac_keyset {}} {*}[dict get $options -secret_config]]
-        set secret [dict get $secrets stripe_secret_key]
+        set keys [::web::payments::stripe_keys [dict get $config stripe_publishable_key] [dict get $secrets stripe_secret_key]]
+        dict set config stripe_publishable_key [dict get $keys stripe_publishable_key]
+        set secret [dict get $keys stripe_secret_key]
+        set keyMode [dict get $keys mode]
         set webhookSecret [dict get $secrets stripe_webhook_secret]
-        if {![regexp {^pk_(live|test)_.+$} [dict get $config stripe_publishable_key] -> keyMode] ||
-            ![regexp {^(sk|rk)_(live|test)_.+$} $secret -> unused secretMode] || $keyMode ne $secretMode} {
-            error "supply a matching Stripe publishable key and server-side secret key"
-        }
-        if {$webhookSecret eq ""} {error "stripe_webhook_secret is required in -secret_config"}
         set live [expr {$keyMode eq "live"}]
         set tenant [list $tenant $keyMode]
         set ownedKeys {}
@@ -120,6 +129,7 @@ oo::class create ::web::payments::Service {
     # Attach the package's routes to the host router.
     method install {router} {
         if {$users eq ""} {error "-user is required for a web mount"}
+        if {$webhookSecret eq ""} {error "stripe_webhook_secret is required for the billing web mount"}
         ::web::core::install $router [::web::core::route_plan [::web::core::manifest web-payments] $prefix [self]]
     }
 }
@@ -145,4 +155,4 @@ namespace eval ::web::payments {
     }
     unset module
 }
-package provide web-payments 0.1.0
+package provide web-payments 0.1.1
