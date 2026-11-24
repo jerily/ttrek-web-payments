@@ -1,0 +1,11 @@
+{
+  "products": [
+    {"id": "prod_credits", "name": "100 credits"},
+    {"id": "prod_membership", "name": "Monthly membership"}
+  ],
+  "prices": [
+    {"id": "price_credits", "lookup_key": "credits-100", "product": "prod_credits", "currency": "usd", "unit_amount": 1000, "metadata": {"credits": 100}},
+    {"id": "price_monthly", "lookup_key": "monthly", "product": "prod_membership", "currency": "usd", "unit_amount": 2500, "recurring": {"interval": "month"}}
+  ],
+  "plans": []
+}

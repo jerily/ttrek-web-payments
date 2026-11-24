@@ -1,0 +1,94 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "utf8");
+
+// Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
+function browser(mode, profile, step = mode) {
+    const calls = [];
+    const button = {disabled: true};
+    const message = {};
+    const location = {origin: "https://billing.example", assign(value) {calls.push(["return", value]);}};
+    let submit;
+    let ready;
+    const form = {
+        id: "checkout",
+        action: "https://billing.example/billing/submit",
+        dataset: {key: "pk_test_fixture", mode, amount: "1000", currency: "usd", return: "/billing/return"},
+        querySelector: () => button,
+        querySelectorAll: () => Object.entries(profile).map(([key, value]) => ({dataset: {billing: key}, value})),
+        addEventListener(event, fn) {if (event === "submit") submit = fn;}
+    };
+    const fake = {
+        elements(options) {
+            calls.push(["elements", options]);
+            return {
+                create(type, config) {
+                    calls.push(["createElement", type, config]);
+                    return {mount() {ready();}, on(event, fn) {if (event === "ready") ready = fn;}};
+                },
+                async submit() {calls.push(["validate"]); return state.validation || {};}
+            };
+        },
+        async confirmSetup(options) {calls.push(["confirmSetup", options]); return {};},
+        async confirmPayment(options) {calls.push(["confirmPayment", options]); return {};}
+    };
+    const state = {
+        async fetch(url, opts) {
+            calls.push(["fetch", url, opts.body.toString()]);
+            return {ok: true, json: async () => ({mode: step, client_secret: "secret_fixture"})};
+        }
+    };
+    vm.runInNewContext(source, {
+        document: {querySelector(selector) {return selector === "#error" ? message : form;}},
+        Stripe: () => fake, location, URL, URLSearchParams,
+        FormData: class extends URLSearchParams {constructor() {super({csrf: "proof", order: "checkout_fixture"});}},
+        fetch: (...args) => state.fetch(...args)
+    });
+    return {calls, state, message, form, button, submit: () => submit({preventDefault() {}})};
+}
+
+for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["payment", "payment", "confirmPayment"],
+                                    ["subscription", "payment", "confirmPayment"], ["subscription", "setup", "confirmSetup"]]) {
+    test(mode + " confirms the " + step + " returned after Submit", async () => {
+        const ctx = browser(mode, {postal_code: "90210", country: "us", email: "buyer@example.com"}, step);
+        assert.deepEqual(ctx.calls.map(call => call[0]), ["elements", "createElement"]);
+        const fields = ctx.calls[1][2].fields.billingDetails;
+        assert.equal(fields.address.postalCode, "never");
+        assert.equal(fields.email, "never");
+        await ctx.submit();
+        assert.deepEqual(ctx.calls.slice(2).map(call => call[0]), ["validate", "fetch", method, "return"]);
+        assert.equal(ctx.calls[3][2], "csrf=proof&order=checkout_fixture");
+        const params = ctx.calls[4][1].confirmParams;
+        assert.equal(params.payment_method_data.billing_details.address.country, "US");
+        assert.equal(params.payment_method_data.billing_details.address.postal_code, "90210");
+        assert.equal(params.return_url, "https://billing.example/billing/return");
+    });
+}
+
+test("two clicks while checkout is pending send one POST", async () => {
+    const ctx = browser("payment", {});
+    await Promise.all([ctx.submit(), ctx.submit()]);
+    assert.equal(ctx.calls.filter(call => call[0] === "fetch").length, 1);
+});
+
+test("a server rejection keeps the form usable without confirming a payment", async () => {
+    const ctx = browser("setup", {});
+    ctx.state.fetch = async () => ({ok: false, text: async () => "Review your price."});
+    await ctx.submit();
+    assert.equal(ctx.message.textContent, "Review your price.");
+    assert.equal(ctx.button.disabled, false);
+    assert.equal(ctx.calls.some(call => call[0] === "confirmSetup"), false);
+});
+
+test("invalid Elements input leaves the checkout local", async () => {
+    const ctx = browser("payment", {postal_code: ""});
+    ctx.state.validation = {error: {message: "Check your card details."}};
+    await ctx.submit();
+    assert.deepEqual(ctx.calls.map(call => call[0]), ["elements", "createElement", "validate"]);
+    assert.equal(ctx.message.textContent, "Check your card details.");
+    assert.equal(ctx.button.disabled, false);
+});

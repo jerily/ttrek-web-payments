@@ -1,0 +1,97 @@
+"use strict";
+
+// Keep card data inside Stripe's iframe; submit billing fields directly to Stripe.
+function checkout(form, stripe) {
+    const mode = form.dataset.mode;
+    const options = {mode, currency: form.dataset.currency, paymentMethodTypes: ["card"]};
+    if (mode !== "setup") options.amount = Number(form.dataset.amount);
+    const elements = stripe.elements(options);
+    const inputs = Array.from(form.querySelectorAll("[data-billing]"));
+    const addressKeys = new Set(["line1", "line2", "city", "state", "country", "postal_code"]);
+    const fieldOptions = {};
+    for (const input of inputs) {
+        const key = input.dataset.billing;
+        if (addressKeys.has(key)) {
+            fieldOptions.address ??= {};
+            fieldOptions.address[key === "postal_code" ? "postalCode" : key] = "never";
+        } else {
+            fieldOptions[key] = "never";
+        }
+    }
+    const payment = elements.create("payment", {fields: {billingDetails: fieldOptions}});
+    payment.on("ready", () => {form.querySelector("button").disabled = false;});
+    payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});
+    payment.mount("#payment-element");
+    return async function submit() {
+        const {error} = await elements.submit();
+        if (error) throw error;
+        const step = await requestStep(form);
+        if (step.mode === "complete") return;
+        const details = {};
+        for (const input of inputs) {
+            const key = input.dataset.billing;
+            let value = input.value.trim();
+            if (key === "country") value = value.toUpperCase();
+            if (!value) continue;
+            if (addressKeys.has(key)) {
+                details.address ??= {};
+                details.address[key] = value;
+            } else {
+                details[key] = value;
+            }
+        }
+        const confirmation = {
+            elements, clientSecret: step.client_secret, redirect: "if_required",
+            confirmParams: {return_url: new URL(form.dataset.return, location.origin).href,
+                payment_method_data: {billing_details: details}}
+        };
+        const result = step.mode === "setup"
+            ? await stripe.confirmSetup(confirmation)
+            : await stripe.confirmPayment(confirmation);
+        if (result.error) throw result.error;
+    };
+}
+
+// Request only the signed-in buyer's existing checkout or pending reload.
+async function requestStep(form) {
+    const response = await fetch(form.action, {
+        method: "POST", credentials: "same-origin", body: new URLSearchParams(new FormData(form))
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+}
+
+function startBilling() {
+    const form = document.querySelector("#checkout, #recover");
+    if (!form) return;
+    const message = document.querySelector("#error");
+    const button = form.querySelector("button");
+    if (typeof Stripe !== "function") {
+        message.textContent = "Stripe could not load. Refresh to try again.";
+        button.disabled = true;
+        return;
+    }
+    const stripe = Stripe(form.dataset.key);
+    const submit = form.id === "checkout" ? checkout(form, stripe) : async () => {
+        const step = await requestStep(form);
+        if (step.mode === "action") {
+            const result = await stripe.handleNextAction({clientSecret: step.client_secret});
+            if (result.error) throw result.error;
+        }
+    };
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (button.disabled) return;
+        button.disabled = true;
+        message.textContent = "";
+        try {
+            await submit();
+            location.assign(form.dataset.return);
+        } catch (error) {
+            message.textContent = error.message || "Payment could not be confirmed. Try again.";
+            button.disabled = false;
+        }
+    });
+}
+
+startBilling();

@@ -1,0 +1,69 @@
+# web-payments
+
+A mountable Tcl billing page with deferred Stripe checkout, saved cards, subscriptions and automatic credit reloads. It uses the private core and subscriptions SDKs. All application records live in the host’s `tpersist` database. SQLite and PostgreSQL are supported.
+
+## Mount
+
+```tcl
+package require web-payments
+::web::payments::initdb $connection
+set config [dict create stripe_publishable_key $publishableKey \
+    catalog_file /etc/myapp/billing-catalog.json checkout_fields minimal \
+    cancellation_modes {period_end immediate} auto_reload_enabled true]
+set secrets [dict create stripe_secret_key $secretKey stripe_webhook_secret $endpointSecret]
+set billing [::web::payments::mount $router -user $users -store [dict get $users -store] \
+    -config $config -secret_config $secrets]
+```
+
+Run `initdb` once during deployment. Mount before a catch-all route. Each worker owns its service and borrows its database connection. Destroy the service before releasing the account store. Set `-prefix` to change the default `/billing`.
+
+| Configuration | Behavior |
+| --- | --- |
+| `checkout_fields minimal` | Default. Collects postal code alongside the Stripe-hosted card fields. Stripe can request a country or other details it requires. |
+| `checkout_fields full` | Adds name, street, apartment, city, state or region, postal code, and country. |
+| `custom_fields {name email postal_code}` | Collects the listed fields in order. Also accepts phone, line1, line2, city, state, and country. Can be paired with `checkout_fields custom`. |
+| `catalog_file` | Reads the JSON catalog at mount time. Without a file, offers come from active Stripe prices and their products. |
+| `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
+| `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
+| `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
+
+The [example catalog](examples/catalog.json) uses Stripe product, price, and legacy plan IDs. Replace them with IDs from the configured Stripe account and mode. Give each offer a unique `lookup_key` or use its provider ID. Prices use integer minor units. One-time credit packs specify `metadata.credits`. Legacy entries in `plans` use `amount` and `interval`. Checkout supports fixed per-unit offers.
+
+## Checkout and events
+
+Opening checkout reserves a local quote. Submit validates Stripe Elements, checks the quote and creates the intent. Retrying the same submission reuses it. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
+
+Register the HTTPS endpoint `/billing/webhook` for v1 snapshot events. Subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, and `setup_intent.succeeded`. To update the billing history between visits, also subscribe to the relevant charge, invoice, customer.subscription, and payment_method events. Supply the original bytes as `request.rawBody`, a base64 body with `isBase64Encoded`, or unchanged UTF-8 text. A verified success credits the purchased pack exactly once.
+
+## Credits and workers
+
+```tcl
+# Retain the usage ID with the host operation and reuse it when retrying.
+set usageId [::web::payments::new_id use]
+::web::payments::spend_credits $billing $userId 5 $usageId
+
+# Call these from a periodic worker with its own tpersist connection.
+::web::payments::schedule_reloads $billing 100
+::web::payments::process_reloads $billing -limit 100
+
+# Both single-account operations accept -user_id or -customer_id.
+::web::payments::schedule_reload $billing -customer_id $stripeCustomerId
+::web::payments::process_reloads $billing -customer_id $stripeCustomerId
+```
+
+A standalone worker can call `prepare_mount` with the same store, configuration and secrets. The scheduler queues one charge per low-balance episode. The worker rechecks consent, price and balance, leases the job, and uses its prefixed KSUID as the Stripe idempotency key. A decline pauses reloads. Bank authentication appears on the billing page. An unresolved submission approaching Stripe’s idempotency retention window is held for reconciliation with the original intent. Re-deliver its success webhook after verifying it in Stripe.
+
+## Storage and keys
+
+Customer mappings, quotes, billing summaries, consents, jobs, receipts and credit ledger entries are tenant- and mode-scoped. Local IDs use type-prefixed `ksuid-tcl` values. Stripe IDs remain external references. Tink AEAD encrypts customer mappings, saved-card references on reload agreements and billing summaries. Keyed MACs support lookups. Card inputs go directly to Stripe. API keys, client secrets and raw webhook bodies stay out of storage.
+
+By default the service borrows the store’s Tink handles. For separate keys, pass `aead_keyset` and `mac_keyset` in `-secret_config`. Use the same persistent keys across workers. Retain decryption keys during AEAD rotation and keep the lookup MAC primary stable until its indexes are migrated.
+
+## Install and test
+
+```sh
+ttrek install -y -registry ../private-ttrek-registry -add-pubreg
+make test
+```
+
+The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.

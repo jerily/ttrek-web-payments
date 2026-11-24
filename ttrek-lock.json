@@ -1,0 +1,746 @@
+{
+  "packages": {
+    "cjson": {
+      "version": "1.7.19",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "protobuf": {
+      "version": "21.9.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C++"
+      ]
+    },
+    "abseil-cpp": {
+      "version": "20230802.1.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C++"
+      ]
+    },
+    "libjpeg-turbo": {
+      "version": "3.2.1",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "zlib": {
+      "version": "1.3.2",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "openssl": {
+      "version": "3.5.9",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "libfreetype": {
+      "version": "2.15.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "zlib": "^1.3.2"
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "libpng": {
+      "version": "1.6.59",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "zlib": "^1.3.2"
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "tcl": {
+      "version": "9.1.0",
+      "iuse": [
+        "debug",
+        "sanitize",
+        "static"
+      ],
+      "use": [
+        "-debug",
+        "-sanitize",
+        "-static"
+      ],
+      "requires": {
+        "zlib": "^1.3.1"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "curl": {
+      "version": "8.23.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "openssl": "^3.5.9",
+        "zlib": "^1.3.2"
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "tink-cc": {
+      "version": "2.1.1",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "openssl": "^3.0.13",
+        "abseil-cpp": "=20230802.1.0",
+        "protobuf": "=21.9.0"
+      },
+      "languages": [
+        "C++"
+      ]
+    },
+    "libgd": {
+      "version": "2.3.3",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "zlib": "^1.3.2",
+        "libpng": "^1.6.59",
+        "libjpeg-turbo": "^3.2.1",
+        "libfreetype": "^2.15.0"
+      },
+      "languages": [
+        "C"
+      ]
+    },
+    "bcrypt-tcl": {
+      "version": "2.0.1",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14,<10.0.0",
+        "openssl": "^3.0.13"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "jinja2-tcl": {
+      "version": "0.2.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": "^9.1.0",
+        "cjson": "^1.7.19"
+      },
+      "languages": [
+        "C++",
+        "TCL"
+      ]
+    },
+    "ksuid-tcl": {
+      "version": "1.0.5",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C++",
+        "TCL"
+      ]
+    },
+    "sqlite3": {
+      "version": "3.45.3",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tdbc": {
+      "version": "1.1.8",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tdom": {
+      "version": "0.9.6",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.18,<10.0.0"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "thashlib": {
+      "version": "0.1.1",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14",
+        "openssl": "^3.0.13"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tjson": {
+      "version": "1.0.30",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tmfa": {
+      "version": "1.1.2",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "openssl": "^3.0.13",
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "topenapi": {
+      "version": "0.2.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14",
+        "cjson": "^1.7.19"
+      },
+      "languages": [
+        "C",
+        "C++",
+        "TCL"
+      ]
+    },
+    "tpathexp": {
+      "version": "1.2.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tqrcodegen": {
+      "version": "1.1.1",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "twebserver": {
+      "version": "1.47.59",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "openssl": "^3.0.13",
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "trequests": {
+      "version": "1.3.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "curl": "^8.7.1",
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tclgd": {
+      "version": "1.4.0",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14,<10.0.0",
+        "libgd": "^2.3.3"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "tdbcsqlite3": {
+      "version": "1.1.8",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14",
+        "tdbc": "=1.1.8",
+        "sqlite3": "=3.45.3"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "tink-tcl": {
+      "version": "20240704.0.3",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tink-cc": "^2.1.1",
+        "tcl": ">=8.6.14",
+        "tjson": "^1.0.28"
+      },
+      "languages": [
+        "C++",
+        "TCL"
+      ]
+    },
+    "tpersist": {
+      "version": "0.1.8",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14",
+        "tjson": "^1.0.30"
+      },
+      "languages": [
+        "C",
+        "TCL"
+      ]
+    },
+    "web-core": {
+      "version": "0.1.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.0,<10.0.0",
+        "tjson": "^1.0.30",
+        "tpathexp": "^1.2.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "pure-tcl-aws-core": {
+      "version": "1.0.1",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=9.1.0,<10.0.0",
+        "trequests": "^1.3.0",
+        "tjson": "^1.0.27",
+        "tdom": "^0.9.6",
+        "thashlib": "^0.1.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "stripe-sdk-tcl-core": {
+      "version": "0.1.1",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": "^9.1.0",
+        "trequests": "^1.3.0",
+        "tjson": "^1.0.30",
+        "thashlib": "^0.1.1"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "tpersist-sqlite": {
+      "version": "0.1.8",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tdbcsqlite3": ">=1.1.8"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "pure-tcl-oauth2-core": {
+      "version": "0.1.1",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=9.1.0,<10.0.0",
+        "tjson": "^1.0.30",
+        "thashlib": "^0.1.1",
+        "tink-tcl": "^20240704.0.3"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "tcaptcha": {
+      "version": "1.0.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14,<10.0.0",
+        "tclgd": "^1.4.0",
+        "tink-tcl": "^20240704.0.2",
+        "thashlib": "^0.1.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "tsession": {
+      "version": "2.0.2",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tpersist": "^0.1.4",
+        "tink-tcl": "^20240704.0.2",
+        "twebserver": "^1.47.56",
+        "tcl": ">=8.6.14"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "pure-tcl-aws-ses": {
+      "version": "1.0.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "pure-tcl-aws-core": "^1.0.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "pure-tcl-aws-sqs": {
+      "version": "1.0.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "pure-tcl-aws-core": "^1.0.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "stripe-sdk-tcl-subscriptions": {
+      "version": "0.1.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": "^9.1.0",
+        "stripe-sdk-tcl-core": "^0.1.1"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "pure-tcl-oauth2-client": {
+      "version": "0.1.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=9.1.0,<10.0.0",
+        "pure-tcl-oauth2-core": "^0.1.0",
+        "trequests": "^1.3.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "tsession-sqlite": {
+      "version": "1.0.2",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "tcl": ">=8.6.14",
+        "tsession": "^2.0.1",
+        "tpersist": "^0.1.4",
+        "tdbcsqlite3": ">=1.1.8"
+      },
+      "languages": [
+        "TCL"
+      ]
+    },
+    "web-user": {
+      "version": "1.0.0",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "web-core": "^0.1.0",
+        "tcl": ">=9.1.0,<10.0.0",
+        "tpersist": "^0.1.8",
+        "tpathexp": "^1.2.0",
+        "jinja2-tcl": "^0.2.0",
+        "tjson": "^1.0.28",
+        "tink-tcl": "20240704.0.3",
+        "tmfa": "1.1.2",
+        "tqrcodegen": "^1.1.1",
+        "ksuid-tcl": "^1.0.5",
+        "bcrypt-tcl": "2.0.1",
+        "twebserver": "^1.47.56",
+        "tsession": "^2.0.2",
+        "topenapi": "^0.2.0",
+        "pure-tcl-aws-ses": "^1.0.0",
+        "pure-tcl-aws-sqs": "^1.0.0",
+        "tcaptcha": "^1.0.0",
+        "pure-tcl-oauth2-client": "^0.1.0"
+      },
+      "languages": [
+        "TCL"
+      ]
+    }
+  },
+  "dependencies": {
+    "jinja2-tcl": "^0.2.0",
+    "ksuid-tcl": "^1.0.5",
+    "stripe-sdk-tcl-core": "^0.1.1",
+    "stripe-sdk-tcl-subscriptions": "^0.1.0",
+    "tcl": "^9.1.0",
+    "tink-tcl": "^20240704.0.3",
+    "tjson": "^1.0.30",
+    "tpersist": "^0.1.8",
+    "tpersist-sqlite": "^0.1.8",
+    "tsession-sqlite": "^1.0.2",
+    "web-core": "^0.1.0",
+    "web-user": "^1.0.0"
+  }
+}

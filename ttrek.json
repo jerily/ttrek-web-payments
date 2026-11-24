@@ -1,0 +1,50 @@
+{
+  "name": "web-payments",
+  "version": "0.1.0",
+  "description": "Mount Stripe billing, credit purchases and automatic reloads.",
+  "url": "https://github.com/jerily/web-payments",
+  "languages": [
+    "TCL"
+  ],
+  "dependencies": {
+    "tcl": "^9.1.0",
+    "stripe-sdk-tcl-core": "^0.1.1",
+    "stripe-sdk-tcl-subscriptions": "^0.1.0",
+    "ksuid-tcl": "^1.0.5",
+    "web-core": "^0.1.0",
+    "web-user": "^1.0.0",
+    "tpersist": "^0.1.8",
+    "tjson": "^1.0.30",
+    "jinja2-tcl": "^0.2.0",
+    "tink-tcl": "^20240704.0.3"
+  },
+  "devDependencies": {
+    "tpersist-sqlite": "^0.1.8",
+    "tsession-sqlite": "^1.0.2"
+  },
+  "scripts": {
+
+  },
+  "build": {
+    "default": [
+      {
+        "cmd": "git",
+        "url": "https://github.com/jerily/web-payments.git",
+        "branch": "main"
+      },
+      {
+        "cmd": "cd",
+        "dirname": "$SOURCE_DIR"
+      },
+      {
+        "cmd": "make_install",
+        "options": [
+          {
+            "name": "PREFIX",
+            "value": "$INSTALL_DIR"
+          }
+        ]
+      }
+    ]
+  }
+}

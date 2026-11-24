@@ -1,0 +1,148 @@
+package require Tcl 9.1
+package require stripe-sdk-tcl-subscriptions 0.1.0
+package require tink 20240704.0.3
+package require ksuid 1.0.5
+package require tpersist 0.1.8
+package require web-core 0.1
+package require web-user 1.0
+package require jinja2 0.2
+package require web-payments::manifest 0.1
+
+namespace eval ::web::payments {
+    variable root [file dirname [file dirname [info script]]]
+    variable field_names {name email phone line1 line2 city state postal_code country}
+}
+
+# Generate an application-owned identifier with a domain prefix and a KSUID.
+proc ::web::payments::new_id {prefix} {
+    if {![regexp {^[a-z][a-z0-9]*$} $prefix]} {error "invalid ID prefix"}
+    return [format {%s_%s} $prefix [::ksuid::generate_ksuid]]
+}
+
+# Return an expected application error suitable for display to a customer.
+proc ::web::payments::fail {status message} {
+    return -code error -errorcode [list WEB PAYMENTS $status] $message
+}
+
+# Create the billing tables on a host-owned tpersist connection during deployment.
+proc ::web::payments::initdb {connection} {
+    variable root
+    ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true
+}
+
+# Validate a checkout profile and return the billing fields in display order.
+proc ::web::payments::checkout_fields {config} {
+    variable field_names
+    switch -- [dict get $config checkout_fields] {
+        minimal {set fields {postal_code}}
+        full    {set fields {name line1 line2 city state postal_code country}}
+        custom  {set fields [dict get $config custom_fields]}
+        default {error "checkout_fields must be minimal, full or custom"}
+    }
+    foreach field $fields {
+        if {$field ni $field_names} {error "unknown checkout field: $field"}
+    }
+    if {[llength [lsort -unique $fields]] != [llength $fields]} {error "duplicate checkout field"}
+    return $fields
+}
+
+oo::class create ::web::payments::Service {
+    variable db tenant users config stripe webhookSecret fileOffers checkoutFields live prefix aead mac ownedKeys
+
+    # Bind one tenant's borrowed database, immutable settings and private Stripe client.
+    constructor {args} {
+        set options [::web::core::options {-store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
+        set store [dict get $options -store]
+        set db [dict get $store -connection]
+        set tenant [dict get $store -tenant]
+        if {$tenant eq ""} {error "a tenant is required"}
+        set users [dict get $options -user]
+        if {$users ne "" && [dict get $users -store -tenant] ne $tenant} {error "user and billing tenants must match"}
+        set settings [dict get $options -config]
+        set config [::web::core::options {
+            prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
+            auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
+        } {*}$settings]
+        if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
+            dict set config checkout_fields custom
+        }
+        if {[dict exists $settings custom_fields] && [dict get $config checkout_fields] ne "custom"} {
+            error "use checkout_fields custom with custom_fields"
+        }
+        set checkoutFields [::web::payments::checkout_fields $config]
+        set prefix [dict get $options -prefix]
+        if {$prefix eq ""} {set prefix [dict get $config prefix]}
+        set prefix [::web::core::normalize_prefix $prefix false]
+        if {![string is boolean -strict [dict get $config auto_reload_enabled]]} {error "invalid auto_reload_enabled"}
+        if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
+        foreach mode [dict get $config cancellation_modes] {
+            if {$mode ni {immediate period_end}} {error "unknown cancellation mode: $mode"}
+        }
+        set secrets [::web::core::options {stripe_secret_key {} stripe_webhook_secret {} aead_keyset {} mac_keyset {}} {*}[dict get $options -secret_config]]
+        set secret [dict get $secrets stripe_secret_key]
+        set webhookSecret [dict get $secrets stripe_webhook_secret]
+        if {![regexp {^pk_(live|test)_.+$} [dict get $config stripe_publishable_key] -> keyMode] ||
+            ![regexp {^(sk|rk)_(live|test)_.+$} $secret -> unused secretMode] || $keyMode ne $secretMode} {
+            error "supply a matching Stripe publishable key and server-side secret key"
+        }
+        if {$webhookSecret eq ""} {error "stripe_webhook_secret is required in -secret_config"}
+        set live [expr {$keyMode eq "live"}]
+        set tenant [list $tenant $keyMode]
+        set ownedKeys {}
+        foreach key {aead mac} {
+            if {[dict get $secrets ${key}_keyset] ne ""} {
+                set handle [::tink::register_keyset [dict get $secrets ${key}_keyset]]
+                lappend ownedKeys $handle
+            } elseif {[dict exists $store -$key]} {
+                set handle [dict get $store -$key]
+            } else {error "supply ${key}_keyset in -secret_config or borrow the web-user store"}
+            set $key $handle
+        }
+        set fileOffers {}
+        if {[dict get $config catalog_file] ne ""} {
+            set fileOffers [my StoreCatalog [::web::payments::read_catalog [dict get $config catalog_file]]]
+        }
+        set stripe [::stripe::subscriptions::Client new -api_key $secret]
+    }
+
+    # Release the HTTP session when its host tears down the mount.
+    destructor {
+        if {[info exists stripe]} {$stripe destroy}
+        if {[info exists ownedKeys]} {foreach handle $ownedKeys {::tink::unregister_keyset $handle}}
+    }
+
+    # Bind the tenant with each parameterized SQL statement on the tpersist connection.
+    method Sql {statement {params {}}} {
+        dict set params tenant $tenant
+        ::tpersist::_raw $db $statement $params
+    }
+
+    # Attach the package's routes to the host router.
+    method install {router} {
+        if {$users eq ""} {error "-user is required for a web mount"}
+        ::web::core::install $router [::web::core::route_plan [::web::core::manifest web-payments] $prefix [self]]
+    }
+}
+
+# Prepare a worker or an HTTP mount with isolated tenant state.
+proc ::web::payments::prepare_mount {args} {
+    ::web::payments::Service new {*}$args
+}
+
+# Register the billing routes and return the worker-compatible service handle.
+proc ::web::payments::mount {router args} {
+    set service [prepare_mount {*}$args]
+    try {$service install $router} on error {message opts} {
+        $service destroy
+        return -options $opts $message
+    }
+    return $service
+}
+
+namespace eval ::web::payments {
+    foreach module {crypto catalog accounts checkout reloads events billing http} {
+        source [file join $root library $module.tcl]
+    }
+    unset module
+}
+package provide web-payments 0.1.0

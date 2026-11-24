@@ -1,0 +1,108 @@
+oo::define ::web::payments::Service {
+    # Persist a local checkout quote without creating a Stripe intent or subscription.
+    method checkout {uid {offerKey {}}} {
+        set account [my Account $uid]
+        set kind setup
+        set terms [dict create currency [dict get $config setup_currency]]
+        set title "Save a payment method"
+        if {$offerKey ne ""} {
+            set offer [my Offer $offerKey]
+            set terms [::web::payments::quote $offer]
+            set kind [expr {[dict get $terms interval] eq "" ? "payment" : "subscription"}]
+            set title [dict get $offer name]
+        }
+        set id [::web::payments::new_id checkout]
+        my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,status,created_at)
+            VALUES (:id,:tenant,:account,:kind,:offer,:terms,'ready',:now)} \
+            [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
+        return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields]
+    }
+
+    # Store the returned Stripe ID without overwriting an earlier successful webhook.
+    method BindRemote {order remote} {
+        set result [my Sql {UPDATE wp_orders SET remote=:remote,status=CASE WHEN status IN ('ready','sending')
+            THEN 'waiting' ELSE status END WHERE tenant=:tenant AND id=:id
+            AND (remote IS NULL OR remote=:remote) RETURNING id} [dict create id $order remote $remote]]
+        if {$result eq {}} {error "Stripe object does not match billing order"}
+    }
+
+    # Return the confirmation step associated with a Stripe intent or subscription.
+    method Confirmation {kind object} {
+        if {$kind eq "subscription"} {
+            set pending [dict getdef $object pending_setup_intent {}]
+            if {$pending ne {}} {return [my Confirmation setup $pending]}
+            set secret [dict getdef $object latest_invoice confirmation_secret client_secret ""]
+            if {[dict get $object status] in {active trialing} || $secret eq ""} {
+                if {[dict get $object status] ni {active trialing}} {
+                    ::web::payments::fail 409 "Subscription has no pending confirmation. Review billing."
+                }
+                return [dict create mode complete]
+            }
+            return [dict create mode payment client_secret $secret]
+        }
+        if {[dict get $object status] in {succeeded processing requires_capture}} {return [dict create mode complete]}
+        if {[dict get $object status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+        return [dict create mode $kind client_secret [dict get $object client_secret]]
+    }
+
+    # Create or recover the authenticated user's intent only when the form is submitted.
+    method submit {uid order} {
+        set account [my Account $uid]
+        set params [dict create id $order account [dict get $account id] now [clock seconds]]
+        set row [lindex [my Sql {SELECT * FROM wp_orders WHERE tenant=:tenant AND id=:id AND account=:account
+            AND kind IN ('payment','setup','subscription')} $params] 0]
+        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        set kind [dict get $row kind]
+        set resource [dict get {payment payment_intents setup setup_intents subscription subscriptions} $kind]
+        set terms [dict get $row quote]
+        set expand {}
+        if {$kind eq "subscription"} {
+            set expand {{expand[]} latest_invoice.confirmation_secret {expand[]} pending_setup_intent}
+        }
+        set remote [dict getdef $row remote ""]
+        if {$remote ne ""} {
+            if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
+            return [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
+        }
+        if {[clock seconds] - [dict get $row created_at] >= 82800} {
+            ::web::payments::fail 409 "Checkout expired. Review billing before starting another."
+        }
+        if {$kind ne "setup" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
+        set customer [my Customer $account]
+        set fields [list customer $customer {metadata[web_payments_order]} $order]
+        switch -- $kind {
+            payment {
+                lappend fields {payment_method_types[]} card amount [dict get $terms amount] currency [dict get $terms currency]
+            }
+            setup {lappend fields {payment_method_types[]} card usage off_session}
+            subscription {
+                lappend fields {items[0][price]} [dict get $terms id] currency [dict get $terms currency] payment_behavior default_incomplete \
+                    {payment_settings[payment_method_types][]} card \
+                    {payment_settings[save_default_payment_method]} on_subscription {*}$expand
+            }
+        }
+        my Sql {UPDATE wp_orders SET sent_at=:now,status='sending' WHERE tenant=:tenant AND id=:id AND sent_at=0} $params
+        set object [$stripe $resource create -params $fields -idempotency_key $order]
+        my BindRemote $order [dict get $object id]
+        return [my Confirmation $kind $object]
+    }
+
+    # Apply only an enabled cancellation mode to a subscription owned by this customer.
+    method cancel {uid subscription mode} {
+        if {$mode ni [dict get $config cancellation_modes]} {::web::payments::fail 403 "Cancellation mode unavailable."}
+        set account [my Account $uid]
+        set customer [dict getdef $account customer ""]
+        if {$customer eq ""} {::web::payments::fail 404 "Subscription not found."}
+        set item [$stripe subscriptions retrieve $subscription]
+        if {[dict get $item customer] ne $customer} {::web::payments::fail 404 "Subscription not found."}
+        if {[dict get $item status] ne "canceled"} {
+            if {$mode eq "immediate"} {
+                set item [$stripe subscriptions cancel $subscription]
+            } elseif {![dict getdef $item cancel_at_period_end 0]} {
+                set item [$stripe subscriptions update $subscription -params {cancel_at_period_end true}]
+            }
+        }
+        my SaveSummary $account subscriptions $item
+        return $item
+    }
+}
