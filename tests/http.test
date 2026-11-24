@@ -1,0 +1,75 @@
+# Mount the real web-user and billing packages with a signed-in SQLite-backed session.
+proc start_http {{settings {}}} {
+    global keys service stripe router httpDb handles cookie csrf uid
+    set ::env(ENV) LOCAL
+    set httpDb [::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
+    ::web::user::initdb $httpDb {db_dialect sqlite}
+    ::web::payments::initdb $httpDb
+    set handles [list [::tink::register_keyset [dict get $keys aead_keyset]] [::tink::register_keyset [dict get $keys mac_keyset]]]
+    set store [::web::user::create -connection $httpDb -config [dict create db_dialect sqlite tenant shop \
+        require_https_origin false secure_cookies false require_email_delivery false aws_email_enabled false \
+        aead [lindex $handles 0] mac [lindex $handles 1] email_hash_salt fixtures]]
+    set router [::tpathexp::router]
+    set auth [::web::user::mount $router -store $store -config {origin http://localhost:8080}]
+    set service [::web::payments::mount $router -store $store -user $auth -secret_config [dict remove $keys aead_keyset mac_keyset] \
+        -config [dict merge [dict create stripe_publishable_key pk_test_fixture catalog_file [file join $::root examples catalog.json]] $settings]]
+    set stripe [TestStripe new]
+    use_fixture $service $stripe
+    set uid [::web::payments::new_id user]
+    ::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 \
+        email_key [::web::user::email_key $store t@example.com] email [::web::user::seal $store t@example.com [list email $uid]] \
+        password unused mfa_secret {} last_step -1 revision 0 created_at 1]
+    set token [::web::user::new_session $store auth $uid]
+    set cookie [lindex [split [dict get [::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
+    set csrf [::web::user::csrf_token $auth $token]
+}
+
+# Dispatch an authenticated browser request through the native router.
+proc browse {method path {data {}}} {
+    set headers [dict create cookie $::cookie host localhost:8080 origin http://localhost:8080 content-type application/x-www-form-urlencoded]
+    $::router dispatch [dict create method $method path $path headers $headers body [::stripe::form $data]] {addr 127.0.0.1}
+}
+
+# Tear down the isolated router, service and borrowed encryption handles.
+proc stop_http {} {
+    $::router destroy
+    $::service destroy
+    ::tpersist::db_disconnect $::httpDb
+    foreach h $::handles {::tink::unregister_keyset $h}
+}
+
+test http-1 {billing, save and checkout pages render before creating any Stripe object} -setup start_http -body {
+    set billing [browse GET /billing]
+    set purchase [browse GET /billing/checkout/credits-100]
+    set setup [browse GET /billing/save-method]
+    set body [dict get $purchase body]
+    regexp {name="order" value="(checkout_[A-Za-z0-9]+)"} $body -> id
+    set before [list [$stripe count payment_intents create] [$stripe count setup_intents create]]
+    set denied [browse POST /billing/submit [list order $id csrf incorrect]]
+    set response [browse POST /billing/submit [list order $id csrf $csrf]]
+    set guest [$router dispatch {method GET path /billing headers {}} {}]
+    list [dict get $billing statusCode] [dict get $setup statusCode] [string match {*data-billing="postal_code"*} $body] \
+        [string match {*data-billing="line1"*} $body] [string match {*sk_test*} $body] $before \
+        [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
+} -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
+
+foreach {profile config expected} {
+    full {checkout_fields full} {name line1 line2 city state postal_code country}
+    custom {custom_fields {email phone country}} {email phone country}
+} {
+    test http-$profile {render the configured fields in order on both forms} -setup [list start_http $config] -body {
+        set actual {}
+        foreach path {/billing/save-method /billing/checkout/credits-100} {
+            set body [dict get [browse GET $path] body]
+            set values {}
+            foreach {match field} [regexp -all -inline {data-billing="([a-z0-9_]+)"} $body] {lappend values $field}
+            lappend actual $values
+        }
+        set actual
+    } -cleanup stop_http -result [list $expected $expected]
+}
+
+test http-webhook {malformed webhook has a bounded response without login or CSRF} -setup start_http -body {
+    set result [$router dispatch {method POST path /billing/webhook headers {stripe-signature nope} body {}} {}]
+    list [dict get $result statusCode] [dict get $result body]
+} -cleanup stop_http -result {400 {Invalid webhook delivery.}}

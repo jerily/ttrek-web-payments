@@ -1,0 +1,192 @@
+# Build a typed JSON object from display strings for the autoescaping renderer.
+proc ::web::payments::strings {row} {
+    set fields {}
+    dict for {key value} $row {dict set fields $key [list S $value]}
+    return [list M $fields]
+}
+
+# Build checkout controls with browser autocomplete tokens and accessible labels.
+proc ::web::payments::controls {fields} {
+    set labels {name {Name on card} email Email phone Phone line1 {Street address} line2 {Apartment or suite}
+        city City state {State or region} postal_code {ZIP or postal code} country {Country code (2 letters)}}
+    set tokens {name cc-name email email phone tel line1 address-line1 line2 address-line2 city address-level2
+        state address-level1 postal_code postal-code country country}
+    set result {}
+    foreach key $fields {
+        set type [dict getdef {email email phone tel} $key text]
+        set row [dict create key $key label [dict get $labels $key] autocomplete [dict get $tokens $key] type $type]
+        lappend result [strings $row]
+    }
+    return [list L $result]
+}
+
+# Serve a page from the package's own templates and allow Stripe's hosted Elements.
+proc ::web::payments::page {name fields} {
+    variable root
+    set source [::web::user::read_text [file join $root assets $name.html.jinja]]
+    set html [::jinja2::render $source [::tjson::typed_to_json [list M $fields]]]
+    set result [::web::user::response 200 $html]
+    dict set result headers content-security-policy [join {
+        {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
+        {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
+        {connect-src 'self' https://*.stripe.com https://*.stripe.network}
+        {img-src 'self' data: https://*.stripe.com} {base-uri 'none'} {form-action 'self'} {frame-ancestors 'none'}
+    } {; }]
+    return $result
+}
+
+# Issue a same-site redirect after a billing mutation or Stripe return.
+proc ::web::payments::redirect {prefix} {
+    set r [::web::user::response 303 {}]
+    dict set r headers location $prefix
+    return $r
+}
+
+oo::define ::web::payments::Service {
+    # Render a reserved local checkout with just the public Stripe key and quote.
+    method CheckoutPage {uid csrf key} {
+        set flow [my checkout $uid $key]
+        set terms [dict get $flow terms]
+        set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
+            csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
+        foreach attr {id mode} {dict set view $attr [list S [dict get $flow $attr]]}
+        foreach attr {currency amount interval count credits} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
+        set display ""
+        if {[dict exists $terms amount]} {set display [::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
+        dict set view total [list S $display]
+        ::web::payments::page checkout $view
+    }
+
+    # Render scoped billing history, catalog offers, and the account's reload settings.
+    method BillingPage {uid csrf request} {
+        set account [my Account $uid]
+        set query {}
+        if {[dict getdef $request queryString ""] ne ""} {
+            set query [::web::user::form [dict create headers {content-type application/x-www-form-urlencoded} \
+                body [dict get $request queryString]] 4096]
+        }
+        set offers {}
+        set packs {}
+        try {
+            set catalog [my catalog]
+        } trap {STRIPE} {message opts} {
+            set codes [dict get $opts -errorcode]
+            if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $opts $message}
+            set catalog [dict getdef [lindex [my Sql {SELECT offers FROM wp_catalog WHERE tenant=:tenant}] 0] offers {}]
+        }
+        foreach offer [dict values $catalog] {
+            set terms [::web::payments::quote $offer]
+            set label [::web::payments::money [dict get $offer amount] [dict get $offer currency]]
+            if {[dict get $offer interval] ne ""} {append label " every [dict get $offer count] [dict get $offer interval](s)"}
+            set row [dict create key [dict get $offer key] name [dict get $offer name] price $label credits [dict get $offer credits]]
+            lappend offers [::web::payments::strings $row]
+            if {[dict get $offer credits]>0} {
+                dict set row tag [::web::payments::quote_tag $terms]
+                lappend packs [::web::payments::strings $row]
+            }
+        }
+        set sections {}
+        set cards {}
+        foreach {resource name} {subscriptions Subscriptions payment_intents Payments charges Charges invoices Invoices payment_methods {Payment methods}} {
+            set after ""
+            if {[dict getdef $query section ""] eq $resource} {set after [dict getdef $query after ""]}
+            set data [my history $uid $resource $after]
+            set rows {}
+            foreach row [dict get $data rows] {
+                lappend rows [::web::payments::strings $row]
+                if {$resource eq "payment_methods" && [dict get $row type] eq "card"} {lappend cards [::web::payments::strings $row]}
+            }
+            lappend sections [list M [dict create name [list S $name] resource [list S $resource] rows [list L $rows] \
+                next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
+        }
+        set pending [lindex [my Sql {SELECT status FROM wp_orders WHERE tenant=:tenant AND id=:id AND account=:account} \
+            [dict create id [dict get $account reload_id] account [dict get $account id]]] 0]
+        set modes [dict get $config cancellation_modes]
+        set enabled [dict get $account enabled]
+        set settings ""
+        if {$enabled} {
+            set agreement [lindex [my Sql {SELECT quote FROM wp_consents WHERE tenant=:tenant AND id=:id AND account=:account} \
+                [dict create id [dict get $account consent] account [dict get $account id]]] 0]
+            set terms [dict get $agreement quote]
+            set cost [::web::payments::money [dict get $terms amount] [dict get $terms currency]]
+            set settings "Buy [dict get $terms credits] credits for $cost when the balance drops below [dict get $account minimum]."
+        }
+        set view [dict create prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
+            immediate [list BOOL [expr {"immediate" in $modes}]] period_end [list BOOL [expr {"period_end" in $modes}]] \
+            sections [list L $sections] offers [list L $offers] packs [list L $packs] cards [list L $cards] \
+            automatic [list BOOL [dict get $config auto_reload_enabled]] enabled [list BOOL $enabled] \
+            agreement [list S $settings] notice [list S [dict get $account notice]] \
+            recover [list BOOL [expr {[dict getdef $pending status ""] eq "action_required"}]] \
+            key [list S [dict get $config stripe_publishable_key]]]
+        ::web::payments::page billing $view
+    }
+
+    # Authenticate browser actions and route signed webhooks independently of browser sessions.
+    method handle {action request context path} {
+        if {$action eq "asset"} {
+            set file [dict get $path file]
+            set types {checkout.js application/javascript billing.css text/css}
+            if {![dict exists $types $file]} {::web::payments::fail 404 "Asset not found."}
+            return [::web::user::response 200 [::web::user::read_text [file join $::web::payments::root assets $file]] [dict get $types $file]]
+        }
+        if {$action eq "webhook"} {
+            if {[dict exists $request rawBody]} {
+                set bytes [dict get $request rawBody]
+            } elseif {[dict getdef $request isBase64Encoded 0]} {
+                if {[catch {binary decode base64 -strict [dict get $request body]} bytes]} {::web::payments::fail 400 "Invalid request body."}
+            } else {set bytes [encoding convertto utf-8 [dict getdef $request body ""]]}
+            my webhook $bytes [::web::user::header $request stripe-signature]
+            return [::web::user::response 200 OK text/plain]
+        }
+        if {$action eq "return"} {return [::web::payments::redirect $prefix]}
+        set user [::web::user::current_user $users $request $context]
+        if {$user eq {}} {::web::payments::fail 401 "Sign in to access billing."}
+        set uid [dict get $user id]
+        if {[dict get $request method] eq "GET"} {
+            set csrf [::web::user::csrf $users issue $request $context {}]
+            switch -- $action {
+                billing - billing_slash {return [my BillingPage $uid $csrf $request]}
+                checkout {return [my CheckoutPage $uid $csrf [dict get $path offer]]}
+                setup {return [my CheckoutPage $uid $csrf ""]}
+            }
+        }
+        set form [::web::user::form $request 8192]
+        if {![::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
+            ::web::payments::fail 403 "Invalid CSRF token."
+        }
+        switch -- $action {
+            submit - recover {
+                if {$action eq "submit"} {set step [my submit $uid [dict getdef $form order ""]]} else {set step [my recover $uid]}
+                return [::web::user::response 200 [::tjson::typed_to_json [::web::payments::strings $step]] application/json]
+            }
+            cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}
+            preferences {
+                if {[dict getdef $form enabled ""] eq "0"} {
+                    my preferences $uid 0
+                } elseif {[dict getdef $form consent ""] eq "yes"} {
+                    lassign [split [dict getdef $form pack ""] ~] key tag
+                    my preferences $uid 1 [dict getdef $form minimum ""] $key [dict getdef $form method ""] $tag
+                } else {::web::payments::fail 400 "Consent is required for off-session reloads."}
+            }
+            default {::web::payments::fail 405 "Unsupported billing action."}
+        }
+        ::web::payments::redirect $prefix
+    }
+}
+
+# Convert known billing errors to bounded responses without exposing provider payloads or credentials.
+proc ::web::payments::dispatch {service action request context path} {
+    try {
+        $service handle $action $request $context $path
+    } trap {WEB PAYMENTS} {message opts} {
+        ::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+    } trap {WEB USER} {message opts} {
+        ::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+    } trap {STRIPE WEBHOOK} {} {
+        ::web::user::response 400 "Invalid webhook delivery." text/plain
+    } trap {STRIPE HTTP 404} {} {
+        ::web::user::response 404 "Billing item unavailable." text/plain
+    } trap {STRIPE} {} {
+        ::web::user::response 502 "Stripe could not complete this request." text/plain
+    }
+}

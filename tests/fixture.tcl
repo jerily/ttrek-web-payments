@@ -1,0 +1,188 @@
+# Emulate Stripe's durable idempotency and responses without making network calls.
+oo::class create TestStripe {
+    variable objects calls replay serial amount behaviour hook
+
+    # Seed two customers' data as needed and model active catalog prices.
+    constructor {} {
+        set objects {}
+        set calls {}
+        set replay {}
+        set serial 0
+        set amount 1000
+        set behaviour success
+        set hook {}
+    }
+
+    # Change the price fixture to simulate a stale quote.
+    method amount {n} {set amount $n}
+
+    # Choose a failure mode for the next reload submission.
+    method behavior {value} {set behaviour $value}
+
+    # Run another worker while the first one holds a job lease.
+    method during {command} {set hook $command}
+
+    # Count requests that reached a specific Stripe action.
+    method count {resource action} {
+        return [llength [lsearch -all -exact $calls [list $resource $action]]]
+    }
+
+    # Return a fixture object, including metadata used to sign webhook snapshots.
+    method get {resource id} {dict get $objects $resource $id}
+
+    # Seed an existing customer that predates the application billing package.
+    method existing {id} {dict set objects customers $id [dict create id $id livemode 0 metadata {}]}
+
+    # Add a saved card for a known test customer.
+    method card {customer id} {
+        dict set objects payment_methods $id [dict create id $id object payment_method type card customer $customer \
+            card {brand visa last4 4242 exp_month 2 exp_year 2032}]
+    }
+
+    # Resolve Stripe resource calls with explicit ownership, repeated creates and recoverable failures.
+    method unknown {resource action args} {
+        lappend calls [list $resource $action]
+        set ids {}
+        while {[llength $args] && ![string match -* [lindex $args 0]]} {
+            lappend ids [lindex $args 0]
+            set args [lrange $args 1 end]
+        }
+        set params [dict getdef $args -params {}]
+        set id [lindex $ids 0]
+        if {$resource eq "prices"} {
+            set credit [dict create id price_credits lookup_key credits-100 product {id prod_credits name {100 credits}} \
+                currency usd unit_amount $amount metadata {credits 100} active 1]
+            set monthly [dict create id price_monthly lookup_key monthly product {id prod_membership name {Monthly membership}} \
+                currency usd unit_amount 2500 recurring {interval month} active 1]
+            if {$action eq "list"} {return [dict create data [list $credit $monthly] has_more 0]}
+            if {$id eq "price_credits"} {return $credit}
+            if {$id eq "price_monthly"} {return $monthly}
+            error "unknown price"
+        }
+        if {$action eq "list"} {
+            set data {}
+            foreach obj [dict values [dict getdef $objects $resource {}]] {
+                if {[dict get $obj customer] eq [dict get $params customer]} {lappend data $obj}
+            }
+            return [dict create has_more 0 data $data]
+        }
+        if {$action eq "retrieve_payment_method"} {
+            return [dict get $objects payment_methods [lindex $ids 1]]
+        }
+        if {$action eq "retrieve"} {return [dict get $objects $resource $id]}
+        if {$resource eq "subscriptions" && $action in {update cancel}} {
+            if {$action eq "update"} {dict set objects $resource $id cancel_at_period_end 1} \
+            else {dict set objects $resource $id status canceled}
+            return [dict get $objects $resource $id]
+        }
+        if {$action ne "create"} {error "unexpected action $resource $action"}
+        set key [dict get $args -idempotency_key]
+        if {[dict exists $replay $key]} {
+            lassign [dict get $replay $key] previous identifier
+            if {$previous ne $params} {error "idempotency key reused with different parameters"}
+            return [dict get $objects $resource $identifier]
+        }
+        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub} $resource]
+        set id [format {%s_test%d} $prefix [incr serial]]
+        set object [dict create id $id customer [dict getdef $params customer ""] created [clock seconds]]
+        switch -- $resource {
+            payment_intents {
+                dict set object object payment_intent
+                dict set object amount [dict get $params amount]
+                dict set object amount_received [dict get $params amount]
+                dict set object currency [dict get $params currency]
+                dict set object metadata web_payments_order [dict get $params {metadata[web_payments_order]}]
+                dict set object status requires_payment_method
+                if {[dict exists $params off_session]} {
+                    dict set object status [dict getdef {action requires_action decline requires_payment_method} $behaviour succeeded]
+                }
+                dict set object client_secret secret_$id
+            }
+            setup_intents {
+                dict set object object setup_intent
+                dict set object status requires_payment_method
+                dict set object client_secret secret_$id
+            }
+            subscriptions {
+                dict set object status incomplete
+                dict set object latest_invoice confirmation_secret client_secret secret_$id
+            }
+        }
+        dict set replay $key [list $params $id]
+        dict set objects $resource $id $object
+        if {$resource eq "payment_intents" && [dict exists $params off_session]} {
+            if {$hook ne {}} {set cmd $hook; set hook {}; {*}$cmd}
+            if {$behaviour eq "timeout"} {
+                set behaviour success
+                return -code error -errorcode {STRIPE TRANSPORT} "uncertain response"
+            }
+            if {$behaviour in {action decline}} {
+                return -code error -errorcode {STRIPE HTTP 402 req_fixture} -stripe_error [dict create payment_intent $object] "declined"
+            }
+        }
+        return $object
+    }
+}
+
+# Replace only the HTTP client on a test service and retain the production business logic.
+proc use_fixture {service stripe} {
+    # Substitute a provider on this single disposable service instance.
+    oo::objdefine $service method test_client {provider} {
+        my variable stripe
+        $stripe destroy
+        set stripe $provider
+    }
+    $service test_client $stripe
+}
+
+# Return the expected Stripe event bytes and genuine v1 signature for an object.
+proc delivery {object {eventId evt_test} {eventType payment_intent.succeeded}} {
+    set data {}
+    foreach k {id object customer currency status} {dict set data $k [list S [dict get $object $k]]}
+    foreach k {amount amount_received} {dict set data $k [list N [dict get $object $k]]}
+    dict set data metadata [::web::payments::strings [dict get $object metadata]]
+    set now [clock seconds]
+    set event [list M [dict create id [list S $eventId] object {S event} type [list S $eventType] created [list N $now] \
+        livemode {BOOL 0} data [list M [dict create object [list M $data]]]]]
+    set bytes [encoding convertto utf-8 [::tjson::typed_to_json $event]]
+    set signature [::thashlib::hmac_sha256 -hex whsec_fixture [binary format a*a* "$now." $bytes]]
+    return [list $bytes "t=$now,v1=$signature"]
+}
+
+# Start a tenant with isolated tables, encrypted storage and a fake Stripe transport.
+proc start {{overrides {}} {database :memory:}} {
+    global db service stripe keys uid mountConfig
+    set db [::tpersist::db_connect -database $database -autobegin 0]
+    ::web::payments::initdb $db
+    set uid [::web::payments::new_id user]
+    set mountConfig [dict merge [dict create stripe_publishable_key pk_test_fixture \
+        catalog_file [file join $::root examples catalog.json] auto_reload_enabled true] $overrides]
+    set service [::web::payments::prepare_mount -store [dict create -connection $db -tenant shop] \
+        -config $mountConfig -secret_config $keys]
+    set stripe [TestStripe new]
+    use_fixture $service $stripe
+}
+
+# Release test resources after one service scenario.
+proc stop {} {
+    $::service destroy
+    ::tpersist::db_disconnect $::db
+}
+
+# Return one persisted fixture row selected by a package-generated identifier.
+proc stored {table id} {
+    lindex [::tpersist::_raw $::db "SELECT * FROM wp_$table WHERE id=:id" [dict create id $id]] 0
+}
+
+# Enable automatic reload and return its saved customer and the first queued job.
+proc opt_in {} {
+    global service stripe uid
+    set order [$service checkout $uid]
+    set step [$service submit $uid [dict get $order id]]
+    set setup [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
+    set customer [dict get $setup customer]
+    $stripe card $customer pm_fixture
+    set terms [::web::payments::quote [dict get [$service catalog] credits-100]]
+    $service preferences $uid 1 10 credits-100 pm_fixture [::web::payments::quote_tag $terms]
+    return [list $customer [::web::payments::schedule_reload $service -user_id $uid]]
+}

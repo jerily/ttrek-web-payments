@@ -1,0 +1,218 @@
+# Identify the exact terms displayed alongside an automatic reload offer.
+proc ::web::payments::quote_tag {terms} {
+    ::thashlib::sha256 -hex [encoding convertto utf-8 $terms]
+}
+
+oo::define ::web::payments::Service {
+    # Record new off-session consent or revoke an existing agreement.
+    method preferences {uid enabled {minimum {}} {key {}} {method {}} {tag {}}} {
+        if {![string is boolean -strict $enabled]} {::web::payments::fail 400 "Invalid reload setting."}
+        set account [my Account $uid]
+        set params [dict create account [dict get $account id] now [clock seconds]]
+        if {$enabled} {
+            if {![dict get $config auto_reload_enabled]} {::web::payments::fail 403 "Automatic reloads are disabled."}
+            if {![regexp {^[1-9][0-9]{0,8}$} $minimum]} {::web::payments::fail 400 "Choose a positive credit threshold."}
+            set offer [my Offer $key]
+            set terms [::web::payments::quote $offer]
+            if {[dict get $terms interval] ne "" || ![dict get $terms credits] ||
+                [::web::payments::quote_tag $terms] ne $tag} {::web::payments::fail 409 "Review the current credit pack."}
+            my CheckQuote $key $terms
+            set customer [dict getdef $account customer ""]
+            if {$customer eq ""} {::web::payments::fail 400 "Save a payment method first."}
+            set pm [$stripe customers retrieve_payment_method $customer $method]
+            if {[dict get $pm customer] ne $customer || [dict get $pm type] ne "card"} {
+                ::web::payments::fail 400 "Select a saved card for this customer."
+            }
+            set params [dict merge $params [dict create id [::web::payments::new_id consent] terms $terms \
+                minimum $minimum key $key]]
+            dict set params method [my Seal [list reload-method [dict get $account id] [dict get $params id]] $method]
+        }
+        ::tpersist::db_transaction $db {
+            my Sql {UPDATE wp_accounts SET enabled=0 WHERE tenant=:tenant AND id=:account} $params
+            my Sql {UPDATE wp_consents SET revoked_at=:now WHERE tenant=:tenant AND account=:account AND revoked_at IS NULL} $params
+            if {$enabled} {
+                my Sql {INSERT INTO wp_consents (id,tenant,account,method,offer,quote,minimum,accepted_at)
+                    VALUES (:id,:tenant,:account,:method,:key,:terms,:minimum,:now)} $params
+                my Sql {UPDATE wp_accounts SET enabled=1,armed=1,minimum=:minimum,offer=:key,
+                    consent=:id,notice='' WHERE tenant=:tenant AND id=:account} $params
+            }
+        }
+    }
+
+    # Resolve trusted scheduler arguments within this mount's tenant.
+    method Target {args} {
+        if {[llength $args] != 2} {error "supply -user_id or -customer_id with its ID"}
+        lassign $args key value
+        set col [dict get {-user_id uid -customer_id customer_tag} $key]
+        if {$value eq ""} {error "empty scheduler target"}
+        if {$key eq "-customer_id"} {set value [my Tag customer $value]}
+        return [lindex [my Sql "SELECT * FROM wp_accounts WHERE tenant=:tenant AND $col=:value" [dict create value $value]] 0]
+    }
+
+    # Reserve one reload for an opted-in account below its threshold.
+    method schedule {args} {
+        if {![dict get $config auto_reload_enabled]} {return {}}
+        set account [my Target {*}$args]
+        if {$account eq {}} {return {}}
+        set params [dict create account [dict get $account id] job [::web::payments::new_id reload] now [clock seconds]]
+        ::tpersist::db_transaction $db {
+            set rows [my Sql {UPDATE wp_accounts SET reload_id=:job WHERE tenant=:tenant AND id=:account
+                AND enabled=1 AND armed=1 AND reload_id='' AND balance<minimum RETURNING consent} $params]
+            if {$rows eq {}} {return {}}
+            dict set params consent [dict get [lindex $rows 0] consent]
+            my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,method,consent,status,created_at)
+                SELECT :job,:tenant,:account,'reload',offer,quote,method,id,'queued',:now FROM wp_consents
+                WHERE tenant=:tenant AND account=:account AND id=:consent} $params
+        }
+        return [dict get $params job]
+    }
+
+    # Scan a bounded batch without scheduling two reloads for one low-balance episode.
+    method schedule_many {{limit 100}} {
+        ::web::payments::batch_limit $limit
+        if {![dict get $config auto_reload_enabled]} {return {}}
+        set jobs {}
+        foreach row [my Sql {SELECT uid FROM wp_accounts WHERE tenant=:tenant AND enabled=1 AND armed=1
+                AND reload_id='' AND balance<minimum ORDER BY id LIMIT :limit} [dict create limit $limit]] {
+            set id [my schedule -user_id [dict get $row uid]]
+            if {$id ne ""} {lappend jobs $id}
+        }
+        return $jobs
+    }
+
+    # Transition a job once and release or hold the account's pending payment.
+    method EndReload {job status notice {claim {}}} {
+        set params [dict create id $job status $status notice $notice claim $claim]
+        ::tpersist::db_transaction $db {
+            set row [lindex [my Sql {UPDATE wp_orders SET status=:status,claim='',lease_until=0
+                WHERE tenant=:tenant AND id=:id AND status NOT IN ('paid','skipped')
+                AND (:claim='' OR claim=:claim) RETURNING account,consent} $params] 0]
+            if {$row eq {}} {return}
+            set params [dict merge $params $row]
+            dict set params hold [expr {$status in {review action_required} ? $job : ""}]
+            my Sql {UPDATE wp_accounts SET reload_id=:hold, notice=:notice,
+                enabled=CASE WHEN consent=:consent AND :status<>'skipped' THEN 0 ELSE enabled END
+                WHERE tenant=:tenant AND id=:account AND reload_id=:id} $params
+        }
+    }
+
+    # Recheck eligibility and ownership of the lease immediately before contacting Stripe.
+    method AuthorizeReload {row params} {
+        set job [dict get $params id]
+        set claim [dict get $params claim]
+        ::tpersist::db_transaction $db {
+            set account [lindex [my Sql {UPDATE wp_accounts SET reload_id=:id WHERE tenant=:tenant AND id=:account
+                AND enabled=1 AND consent=:consent AND reload_id=:id AND balance<minimum RETURNING customer} $params] 0]
+            if {$account eq {} || ![dict get $config auto_reload_enabled]} {
+                if {[dict get $row sent_at]} {
+                    my EndReload $job review "An earlier charge needs reconciliation." $claim
+                } else {my EndReload $job skipped "" $claim}
+                return {}
+            }
+            if {[dict get $row sent_at] && [dict get $params now]-[dict get $row sent_at]>=82800} {
+                my EndReload $job review "An earlier charge needs reconciliation." $claim
+                return {}
+            }
+            set marked [my Sql {UPDATE wp_orders SET sent_at=CASE WHEN sent_at=0 THEN :now ELSE sent_at END
+                WHERE tenant=:tenant AND id=:id AND claim=:claim AND status='working' RETURNING id} $params]
+            if {$marked eq {}} {return {}}
+        }
+        return [my Unseal [list customer [dict get $params account]] [dict get $account customer]]
+    }
+
+    # Process one leased job with the same idempotency key after an uncertain response.
+    method ProcessOne {job} {
+        set now [clock seconds]
+        set claim [::web::payments::new_id claim]
+        set params [dict create id $job claim $claim now $now expiry [expr {$now+120}]]
+        set row [lindex [my Sql {UPDATE wp_orders SET status='working',claim=:claim,lease_until=:expiry
+            WHERE tenant=:tenant AND id=:id AND kind='reload' AND status IN ('queued','working')
+            AND lease_until<=:now RETURNING *} $params] 0]
+        if {$row eq {}} {return}
+        set terms [dict get $row quote]
+        dict set params account [dict get $row account]
+        dict set params consent [dict get $row consent]
+        try {
+            if {![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
+            set customer [my AuthorizeReload $row $params]
+            if {$customer eq ""} {return}
+            set pi [$stripe payment_intents create -idempotency_key $job -params [list customer $customer \
+                amount [dict get $terms amount] currency [dict get $terms currency] payment_method [my Unseal [list reload-method [dict get $row account] [dict get $row consent]] [dict get $row method]] \
+                {payment_method_types[]} card off_session true confirm true {metadata[web_payments_order]} $job]]
+            my ReloadResponse $row $pi $claim
+        } trap {WEB PAYMENTS} {message opts} {
+            my EndReload $job failed $message $claim
+        } trap {STRIPE HTTP} {message opts} {
+            set status [lindex [dict get $opts -errorcode] 2]
+            set pi [dict getdef $opts -stripe_error payment_intent {}]
+            if {$pi ne {} && [dict exists $pi id]} {
+                my ReloadResponse $row $pi $claim
+            } elseif {$status in {400 402 403 404}} {
+                my EndReload $job failed "Reload unavailable. Review the pack and saved card." $claim
+            } else {return -options $opts $message}
+        }
+    }
+
+    # Save an off-session result while allowing an earlier webhook to win.
+    method ReloadResponse {row pi {claim {}}} {
+        set job [dict get $row id]
+        my BindRemote $job [dict get $pi id]
+        switch -- [dict get $pi status] {
+            requires_action {
+                my EndReload $job action_required "Your bank requires confirmation. Confirm the pending reload." $claim
+            }
+            requires_payment_method - canceled {
+                my EndReload $job failed "Reload failed. Review the saved card and enable reloads again." $claim
+            }
+            default {
+                my Sql {UPDATE wp_orders SET status='waiting',claim='',lease_until=0 WHERE tenant=:tenant AND id=:id
+                    AND status='working' AND claim=:claim} [dict create id $job claim $claim]
+            }
+        }
+    }
+
+    # Run due jobs either in a bounded batch or for a single account.
+    method process {args} {
+        set options [::web::core::options {-limit 100 -user_id {} -customer_id {}} {*}$args]
+        set limit [dict get $options -limit]
+        ::web::payments::batch_limit $limit
+        set filter ""
+        set params [dict create now [clock seconds] limit $limit]
+        foreach key {-user_id -customer_id} {
+            if {[dict get $options $key] eq ""} {continue}
+            if {$filter ne ""} {error "choose a single target"}
+            set account [my Target $key [dict get $options $key]]
+            if {$account eq {}} {return {}}
+            dict set params account [dict get $account id]
+            set filter { AND account=:account}
+        }
+        set result {}
+        foreach item [my Sql "SELECT id FROM wp_orders WHERE tenant=:tenant AND kind='reload'
+                AND status IN ('queued','working') AND lease_until<=:now $filter ORDER BY created_at,id LIMIT :limit" $params] {
+            set id [dict get $item id]
+            try {
+                my ProcessOne $id
+            } trap {STRIPE} {} {
+                # Leave the lease in place to bound retries after transient Stripe failures.
+                dict set result $id retry
+                continue
+            }
+            dict set result $id [dict get [lindex [my Sql {SELECT status FROM wp_orders WHERE tenant=:tenant AND id=:id} $item] 0] status]
+        }
+        return $result
+    }
+}
+
+# Restrict each scheduler invocation to a bounded amount of work.
+proc ::web::payments::batch_limit {limit} {
+    if {![string is integer -strict $limit] || $limit < 1 || $limit > 1000} {error "batch limit must be 1 through 1000"}
+}
+
+# Enqueue one eligible reload by -user_id or -customer_id.
+proc ::web::payments::schedule_reload {service args} {$service schedule {*}$args}
+
+# Enqueue a bounded batch of eligible reloads across this tenant.
+proc ::web::payments::schedule_reloads {service {limit 100}} {$service schedule_many $limit}
+
+# Process due reloads with optional -limit, -user_id or -customer_id.
+proc ::web::payments::process_reloads {service args} {$service process {*}$args}

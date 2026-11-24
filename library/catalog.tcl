@@ -1,0 +1,119 @@
+# Normalize a fixed Stripe price or legacy plan into a single purchasable unit.
+proc ::web::payments::price_offer {resource price product} {
+    if {![dict getdef $price active 1] || ![dict getdef $product active 1] ||
+        [dict getdef $price billing_scheme per_unit] ne "per_unit" ||
+        [dict getdef $price transform_quantity ""] ne "" || [dict getdef $price transform_usage ""] ne ""} {return {}}
+    set id [dict get $price id]
+    set key [dict getdef $price lookup_key ""]
+    if {$key eq ""} {set key $id}
+    set recurring [dict getdef $price recurring {}]
+    set amount [dict getdef $price unit_amount ""]
+    if {$resource eq "plans"} {
+        set amount [dict getdef $price amount ""]
+        set recurring $price
+    }
+    set interval [dict getdef $recurring interval ""]
+    set count [dict getdef $recurring interval_count 1]
+    set credits [dict getdef $price metadata credits 0]
+    set currency [dict get $price currency]
+    if {$interval ni {{} day week month year} || [dict getdef $recurring usage_type licensed] ne "licensed" ||
+        ![regexp {^[1-9][0-9]*$} $count] || ![regexp {^(0|[1-9][0-9]{0,7})$} $amount] ||
+        ($interval eq "" && $amount == 0) || ![regexp {^[a-z]{3}$} $currency] ||
+        ![regexp {^(0|[1-9][0-9]{0,8})$} $credits] || ($interval ne "" && $credits != 0)} {return {}}
+    if {![regexp {^[A-Za-z0-9_-]{1,128}$} $key]} {error "invalid catalog lookup key"}
+    return [dict create key $key resource $resource id $id product [dict get $product id] \
+        name [dict get $product name] amount $amount currency $currency interval $interval count $count credits $credits]
+}
+
+# Load the configured Stripe-shaped catalog and reject ambiguous or broken references.
+proc ::web::payments::read_catalog {file} {
+    set json [::web::user::read_text $file]
+    lassign [::tjson::json_to_typed $json] type tree
+    if {$type ne "M" || [lindex [dict get $tree products] 0] ne "L"} {error "expected a products array"}
+    set products {}
+    set items [::tjson::typed_to_simple [list M $tree]]
+    foreach product [dict get $items products] {
+        set id [dict get $product id]
+        if {$id eq "" || [dict get $product name] eq "" || [dict exists $products $id]} {error "invalid or duplicate product"}
+        dict set products $id $product
+    }
+    set offers {}
+    set ids {}
+    foreach resource {prices plans} {
+        if {![dict exists $tree $resource]} {continue}
+        if {[lindex [dict get $tree $resource] 0] ne "L"} {error "expected a $resource array"}
+        foreach price [dict get $items $resource] {
+            set id [dict get $price id]
+            if {$id eq "" || [dict exists $ids $id]} {error "empty or duplicate price/plan ID"}
+            dict set ids $id 1
+            set product [dict get $products [dict get $price product]]
+            if {![dict getdef $price active 1] || ![dict getdef $product active 1]} {continue}
+            set offer [price_offer $resource $price $product]
+            if {$offer eq {}} {error "unsupported catalog terms for $id"}
+            set key [dict get $offer key]
+            if {[dict exists $offers $key]} {error "duplicate catalog key: $key"}
+            dict set offers $key $offer
+        }
+    }
+    return $offers
+}
+
+# Keep only the fields to which the customer agreed, in a stable order.
+proc ::web::payments::quote {offer} {
+    set terms {}
+    foreach key {resource id product amount currency interval count credits} {dict set terms $key [dict get $offer $key]}
+    return $terms
+}
+
+oo::define ::web::payments::Service {
+    # Keep the last complete public catalog for billing pages during a Stripe outage.
+    method StoreCatalog {offers} {
+        my Sql {INSERT INTO wp_catalog (id,tenant,offers) VALUES (:id,:tenant,:offers)
+            ON CONFLICT (tenant) DO UPDATE SET offers=excluded.offers WHERE wp_catalog.offers<>excluded.offers} \
+            [dict create id [::web::payments::new_id catalog] offers $offers]
+        return $offers
+    }
+
+    # List configured offers or read all active fixed prices with their products.
+    method catalog {} {
+        if {[dict get $config catalog_file] ne ""} {return $fileOffers}
+        set offers {}
+        set params {active true limit 100 {expand[]} data.product}
+        while {1} {
+            set page [$stripe prices list -params $params]
+            foreach price [dict get $page data] {
+                set offer [::web::payments::price_offer prices $price [dict get $price product]]
+                if {$offer eq {}} {continue}
+                set key [dict get $offer key]
+                if {[dict exists $offers $key]} {error "duplicate Stripe lookup key"}
+                dict set offers $key $offer
+            }
+            if {![dict get $page has_more]} {return [my StoreCatalog $offers]}
+            dict set params starting_after [dict get [lindex [dict get $page data] end] id]
+        }
+    }
+
+    # Resolve the offer by its server-controlled catalog key.
+    method Offer {key} {
+        set offers [my catalog]
+        if {![dict exists $offers $key]} {::web::payments::fail 404 "Offer unavailable."}
+        return [dict get $offers $key]
+    }
+
+    # Check the current catalog and Stripe terms against the displayed or consented quote.
+    method CheckQuote {key terms} {
+        set offer [my Offer $key]
+        if {[dict get $config catalog_file] ne ""} {
+            set resource [dict get $offer resource]
+            set price [$stripe $resource retrieve [dict get $offer id] -params {{expand[]} product}]
+            dict set price metadata credits [dict get $offer credits]
+            set remote [::web::payments::price_offer $resource $price [dict get $price product]]
+            if {$remote eq {} || [::web::payments::quote $remote] ne $terms} {
+                ::web::payments::fail 409 "Price changed or unavailable. Review the current offer."
+            }
+        }
+        if {[::web::payments::quote $offer] ne $terms} {
+            ::web::payments::fail 409 "Offer changed. Review the current terms."
+        }
+    }
+}

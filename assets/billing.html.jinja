@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Billing</title>
+  <link rel="stylesheet" href="{{ prefix }}/assets/billing.css">
+  {% if recover %}<script defer src="https://js.stripe.com/endive/stripe.js"></script>
+  <script defer src="{{ prefix }}/assets/checkout.js"></script>{% endif %}
+</head>
+<body><main>
+  <header><h1>Billing</h1><a href="{{ prefix }}/save-method">Save a payment method</a></header>
+  <section><h2>Credit balance</h2><p class="total">{{ balance }} credits</p>
+    {% if offers %}<ul>{% for offer in offers %}<li><a href="{{ prefix }}/checkout/{{ offer.key }}">{{ offer.name }}</a>
+      <span>{{ offer.price }}{% if offer.credits != "0" %} · {{ offer.credits }} credits{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+  {% if recover %}
+  <form id="recover" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return">
+    <input name="csrf" type="hidden" value="{{ csrf }}"><button>Confirm pending reload</button><p id="error" role="alert"></p>
+  </form>{% endif %}
+  {% if automatic or enabled %}<section><h2>Automatic reload</h2>
+    {% if enabled %}<p>{{ agreement }}</p>
+    <form method="post" action="{{ prefix }}/auto-reload"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="enabled" value="0"><button>Turn off reloads</button></form>{% endif %}
+    {% if automatic and packs and cards %}
+    <form class="preferences" method="post" action="{{ prefix }}/auto-reload">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Reload when credits fall below<input type="number" name="minimum" min="1" max="999999999" step="1" required></label>
+      <label>Credit pack<select name="pack">{% for pack in packs %}<option value="{{ pack.key }}~{{ pack.tag }}">{{ pack.name }} · {{ pack.credits }} credits · {{ pack.price }}</option>{% endfor %}</select></label>
+      <label>Saved card<select name="method">{% for card in cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select></label>
+      <label class="check"><input name="consent" type="checkbox" value="yes" required> I authorize charging this card for the selected pack when my balance drops below this threshold, until I turn off reloads.</label>
+      <button>Save reload settings</button>
+    </form>
+    {% elif automatic %}<p>Automatic reload requires a saved card and an available credit pack.</p>{% endif %}
+  </section>{% endif %}
+  {% for section in sections %}
+  <section><h2>{{ section.name }}</h2>
+    {% if section.cached %}<p>Stripe is unavailable. Showing saved records.</p>{% endif %}
+    {% if section.rows %}<ul>
+      {% for row in section.rows %}<li>
+        <div><strong>{{ row.label }}</strong> <span>{{ row.status }}</span><br>{{ row.detail }}</div><time>{{ row.created }}</time>
+        {% if section.resource == "subscriptions" and row.status != "canceled" and row.status != "incomplete_expired" %}
+        <form class="actions" action="{{ prefix }}/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="subscription" value="{{ row.id }}">
+          {% if period_end and row.ending == "0" %}<button name="mode" value="period_end">Cancel at period end</button>{% endif %}
+          {% if immediate %}<button name="mode" value="immediate">Cancel immediately</button>{% endif %}
+        </form>{% endif %}
+      </li>{% endfor %}</ul>
+    {% else %}<p>None yet.</p>{% endif %}
+    {% if section.next %}<a href="{{ prefix }}?section={{ section.resource }}&amp;after={{ section.next }}">More {{ section.name }}</a>{% endif %}
+  </section>{% endfor %}
+</main></body></html>

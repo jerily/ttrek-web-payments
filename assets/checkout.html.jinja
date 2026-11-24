@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · Billing</title>
+  <link rel="stylesheet" href="{{ prefix }}/assets/billing.css">
+  <script defer src="https://js.stripe.com/endive/stripe.js"></script>
+  <script defer src="{{ prefix }}/assets/checkout.js"></script>
+</head>
+<body><main class="checkout">
+  <a href="{{ prefix }}">← Billing</a>
+  <h1>{{ title }}</h1>
+  {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
+  {% if credits and credits != "0" %}<p>{{ credits }} account credits</p>{% endif %}
+  <form id="checkout" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
+        data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">
+    <input type="hidden" name="order" value="{{ id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div id="payment-element"></div>
+    {% for field in controls %}
+    <label>{{ field.label }}
+      <input data-billing="{{ field.key }}" type="{{ field.type }}" autocomplete="{{ field.autocomplete }}"
+        {% if field.key == "country" %}pattern="[A-Za-z]{2}" maxlength="2"{% endif %}
+        {% if field.key != "line2" and field.key != "state" %}required{% endif %}>
+    </label>
+    {% endfor %}
+    {% if mode == "setup" %}<p>Save this card for future payments. Automatic reloads require separate consent.</p>{% endif %}
+    <p role="alert" id="error"></p>
+    <button type="submit" disabled>{% if mode == "setup" %}Save payment method{% elif mode == "subscription" %}Subscribe{% else %}Pay {{ total }}{% endif %}</button>
+    <noscript>Enable JavaScript to complete checkout.</noscript>
+  </form>
+</main></body></html>

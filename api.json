@@ -1,0 +1,208 @@
+{
+  "format": "ttrek-web-api/1",
+  "package": "web-payments",
+  "summary": "Manage customer billing and credit reloads.",
+  "mount": {
+    "command": "::web::payments::mount",
+    "prefix": {
+      "option": "-prefix",
+      "default": "/billing",
+      "allowRoot": false
+    },
+    "docs": "README.md"
+  },
+  "inputs": {},
+  "router": {
+    "engine": "tpathexp",
+    "strict": true
+  },
+  "routerMiddleware": [],
+  "routes": [
+    {
+      "id": "billing",
+      "summary": "Billing.",
+      "methods": [
+        "GET"
+      ],
+      "path": "",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "billing"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "billing.slash",
+      "summary": "Billing slash.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "billing_slash"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "checkout",
+      "summary": "Checkout.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/checkout/:offer",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "checkout"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "setup",
+      "summary": "Setup.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/save-method",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "setup"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "submit",
+      "summary": "Submit.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/submit",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "submit"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "cancel",
+      "summary": "Cancel.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/cancel",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "cancel"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "preferences",
+      "summary": "Preferences.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/auto-reload",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "preferences"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "webhook",
+      "summary": "Webhook.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/webhook",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "webhook"
+      ]
+    },
+    {
+      "id": "asset",
+      "summary": "Asset.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/assets/:file",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "asset"
+      ]
+    },
+    {
+      "id": "recover",
+      "summary": "Complete payment confirmation.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/reload/confirm",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "recover"
+      ]
+    },
+    {
+      "id": "return",
+      "summary": "Complete payment confirmation.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/return",
+      "handler": [
+        "::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "return"
+      ]
+    }
+  ]
+}
