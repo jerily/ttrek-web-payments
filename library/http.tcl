@@ -44,16 +44,27 @@ proc ::web::payments::redirect {prefix} {
 
 oo::define ::web::payments::Service {
     # Render a reserved local checkout with just the public Stripe key and quote.
-    method CheckoutPage {csrf flow} {
+    method CheckoutPage {uid csrf flow} {
         set terms [dict get $flow terms]
         set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
+        if {[dict get $flow mode] ne "setup"} {
+            set customer [dict getdef [my Account $uid] customer ""]
+            if {$customer ne ""} {
+                set session [$stripe customer_sessions create -params [list customer $customer \
+                    {components[payment_element][enabled]} true \
+                    {components[payment_element][features][payment_method_redisplay]} enabled]]
+                dict set view customer_session [list S [dict get $session client_secret]]
+            }
+        }
         set display ""
         if {[dict exists $terms amount]} {set display [::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
-        ::web::payments::page checkout $view
+        set response [::web::payments::page checkout $view]
+        dict set response headers cache-control {private, no-store}
+        return $response
     }
 
     # Render scoped billing history, catalog offers, and the account's reload settings.
@@ -145,9 +156,9 @@ oo::define ::web::payments::Service {
             set csrf [::web::user::csrf $users issue $request $context {}]
             switch -- $action {
                 billing - billing_slash {return [my BillingPage $uid $csrf $request]}
-                checkout {return [my CheckoutPage $csrf [my checkout $uid [dict get $path offer]]]}
-                order {return [my CheckoutPage $csrf [my ReservedOrder $uid [dict get $path id]]]}
-                setup {return [my CheckoutPage $csrf [my checkout $uid]]}
+                checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]]]}
+                order {return [my CheckoutPage $uid $csrf [my ReservedOrder $uid [dict get $path id]]]}
+                setup {return [my CheckoutPage $uid $csrf [my checkout $uid]]}
             }
         }
         set form [::web::user::form $request 8192]

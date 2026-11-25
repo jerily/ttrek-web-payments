@@ -9,6 +9,7 @@ h1, .total { font-size: clamp(1.8rem, 5vw, 2.5rem); margin: .6rem 0; letter-spac
 h2 { font-size: 1.15rem; margin: 0 0 .65rem; }
 ul { padding: 0; list-style: none; }
 li { padding: .65rem 0; overflow-wrap: anywhere; }
+form label[hidden] { display: none; }
 form label { display: grid; gap: .3rem; margin: .8rem 0; }
 input, select, button { padding: .55rem .7rem; font: inherit; max-width: 100%; }
 button { cursor: pointer; }

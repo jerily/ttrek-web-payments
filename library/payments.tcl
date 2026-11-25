@@ -1,4 +1,5 @@
 package require Tcl 9.1
+package require stripe-sdk-tcl-core 0.1.3
 package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
@@ -205,4 +206,4 @@ namespace eval ::web::payments {
     }
     unset module
 }
-package provide web-payments 0.1.2
+package provide web-payments 0.1.3

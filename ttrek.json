@@ -1,6 +1,6 @@
 {
   "name": "web-payments",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Mount Stripe billing, credit purchases and automatic reloads.",
   "url": "https://github.com/jerily/web-payments",
   "languages": [
@@ -8,7 +8,7 @@
   ],
   "dependencies": {
     "tcl": "^9.1.0",
-    "stripe-sdk-tcl-core": "^0.1.1",
+    "stripe-sdk-tcl-core": "^0.1.3",
     "stripe-sdk-tcl-subscriptions": "^0.1.0",
     "ksuid-tcl": "^1.0.5",
     "web-core": "^0.1.0",

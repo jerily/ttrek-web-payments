@@ -5,6 +5,7 @@ function checkout(form, stripe) {
     const mode = form.dataset.mode;
     const options = {mode, currency: form.dataset.currency, allowedPaymentMethodTypes: ["card"]};
     if (mode !== "setup") options.amount = Number(form.dataset.amount);
+    if (form.dataset.customerSession) options.customerSessionClientSecret = form.dataset.customerSession;
     const elements = stripe.elements(options);
     const inputs = Array.from(form.querySelectorAll("[data-billing]"));
     const addressKeys = new Set(["line1", "line2", "city", "state", "country", "postal_code"]);
@@ -27,6 +28,16 @@ function checkout(form, stripe) {
             link: form.dataset.linkWallet === "auto" ? "auto" : "never"
         }
     });
+    let savedCard = false;
+    if (form.dataset.customerSession) {
+        payment.on("change", event => {
+            savedCard = Boolean(event.value?.payment_method);
+            for (const input of inputs) {
+                input.disabled = savedCard;
+                input.closest("label").hidden = savedCard;
+            }
+        });
+    }
     payment.on("ready", () => {form.querySelector("button").disabled = false;});
     payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});
     payment.mount("#payment-element");
@@ -50,9 +61,13 @@ function checkout(form, stripe) {
         }
         const confirmation = {
             elements, clientSecret: step.client_secret, redirect: "if_required",
-            confirmParams: {return_url: new URL(form.dataset.return, location.origin).href,
-                payment_method_data: {billing_details: details}}
+            confirmParams: {return_url: new URL(form.dataset.return, location.origin).href}
         };
+        if (!savedCard) {
+            const data = {billing_details: details};
+            if (mode === "setup") data.allow_redisplay = "always";
+            confirmation.confirmParams.payment_method_data = data;
+        }
         const result = step.mode === "setup"
             ? await stripe.confirmSetup(confirmation)
             : await stripe.confirmPayment(confirmation);
