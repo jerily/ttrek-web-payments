@@ -1,20 +1,19 @@
-:root { color-scheme: light dark; font: 100%/1.5 "Inter", system-ui, sans-serif; }
-* { box-sizing: border-box; }
-body { margin: 0; background: Canvas; color: CanvasText; }
-main { max-width: 54rem; padding: 2rem 1.25rem 4rem; margin: auto; }
-main.checkout { max-width: 32rem; }
-header, li, .actions { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-section { border-top: 1px solid GrayText; padding: 1.25rem 0; }
-h1, .total { font-size: clamp(1.8rem, 5vw, 2.5rem); margin: .6rem 0; letter-spacing: -.03em; }
-h2 { font-size: 1.15rem; margin: 0 0 .65rem; }
-ul { padding: 0; list-style: none; }
-li { padding: .65rem 0; overflow-wrap: anywhere; }
-form label[hidden] { display: none; }
-form label { display: grid; gap: .3rem; margin: .8rem 0; }
-input, select, button { padding: .55rem .7rem; font: inherit; max-width: 100%; }
-button { cursor: pointer; }
-button:disabled { cursor: wait; }
-.preferences { max-width: 28rem; }
-.check { display: flex; align-items: baseline; gap: .5rem; }
-#payment-element { margin: 1rem 0; }
-[role=alert]:empty { display: none; }
+.web-payments-page { margin: 0; background: Canvas; color: CanvasText; color-scheme: light dark; font: 100%/1.5 "Inter", system-ui, sans-serif; }
+:where(.web-payments) * { box-sizing: border-box; }
+.web-payments { max-width: 54rem; padding: 2rem 1.25rem 4rem; margin: auto; }
+.web-payments.checkout { max-width: 32rem; }
+:where(.web-payments) header, :where(.web-payments) li, :where(.web-payments) .actions { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+:where(.web-payments) section { border-top: 1px solid GrayText; padding: 1.25rem 0; }
+:where(.web-payments) h1, :where(.web-payments) .total { font-size: clamp(1.8rem, 5vw, 2.5rem); margin: .6rem 0; letter-spacing: -.03em; }
+:where(.web-payments) h2 { font-size: 1.15rem; margin: 0 0 .65rem; }
+:where(.web-payments) ul { padding: 0; list-style: none; }
+:where(.web-payments) li { padding: .65rem 0; overflow-wrap: anywhere; }
+:where(.web-payments) form label[hidden] { display: none; }
+:where(.web-payments) form label { display: grid; gap: .3rem; margin: .8rem 0; }
+:where(.web-payments) input, :where(.web-payments) select, :where(.web-payments) button { padding: .55rem .7rem; font: inherit; max-width: 100%; }
+:where(.web-payments) button { cursor: pointer; }
+:where(.web-payments) button:disabled { cursor: wait; }
+:where(.web-payments) .preferences { max-width: 28rem; }
+:where(.web-payments) .check { display: flex; align-items: baseline; gap: .5rem; }
+:where(.web-payments) #payment-element { margin: 1rem 0; }
+:where(.web-payments) [role=alert]:empty { display: none; }
