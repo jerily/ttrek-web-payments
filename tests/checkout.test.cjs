@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "utf8");
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
-function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, customerSession, picker) {
+function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, customerSession, picker, setupFutureUsage) {
     const calls = [];
     const button = {disabled: true};
     const message = {};
@@ -23,7 +23,7 @@ function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, 
         id: "checkout",
         elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
-        dataset: {key: "pk_test_fixture", customerSession, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {setupFutureUsage, key: "pk_test_fixture", customerSession, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: selector => selector === "button" ? button : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -90,6 +90,16 @@ for (const [methods, google, apple] of [
         assert.equal(wallets.applePay, apple);
     });
 }
+
+test("one-time card reuse matches the frozen checkout terms", async () => {
+    for (const usage of [undefined, "off_session"]) {
+        const ctx = browser("payment", {}, "payment", undefined, undefined, undefined, undefined, usage);
+        await ctx.submit();
+        assert.equal(ctx.calls[0][1].setupFutureUsage, usage);
+        const data = ctx.calls.find(call => call[0] === "confirmPayment")[1].confirmParams.payment_method_data;
+        assert.equal(data.allow_redisplay, usage ? "always" : undefined);
+    }
+});
 
 test("checkout allows Stripe to offer Link when configured", () => {
     const ctx = browser("payment", {}, "payment", "auto");

@@ -232,6 +232,32 @@ proc deliver_card {owner method {allow always}} {
     return $customer
 }
 
+foreach {usage expected} {off_session off_session on_session {}} {
+    test checkout-save-$usage {one-time checkout advertises the same reuse policy it sends to Stripe} -setup [list start_http [dict create stripe_usage $usage]] -body {
+        foreach path [list /billing/orders/[dict get [$service order_checkout $uid 2300 usd] id] /billing/checkout/credits-100] {
+            set html [dict get [browse GET $path] body]
+            regexp {name="order" value="([^"]+)"} $html -> order
+            if {[string match {*data-setup-future-usage="off_session"*} $html] != ($expected ne "")} {error "wrong rendered policy"}
+            $service submit $uid $order
+            if {[dict getdef [$stripe create_params $order] setup_future_usage {}] ne $expected} {error "wrong intent policy"}
+        }
+    } -cleanup stop_http -result {}
+}
+
+test setup-reconciles-card {successful setup populates checkout without an attachment event or billing visit} -setup start_http -body {
+    set order [dict get [$service checkout $uid] id]
+    set step [$service submit $uid $order]
+    set customer [dict get [$stripe create_params $order] customer]
+    $stripe card $customer pm_saved
+    set event [dict create id [list S [string range [dict get $step client_secret] 7 end]] object {S setup_intent} \
+        customer [list S $customer] payment_method {S pm_saved} metadata [list M [dict create web_payments_order [list S $order]]]]
+    set delivery [signed_delivery $event evt_setup setup_intent.succeeded]
+    $service webhook {*}$delivery
+    $service webhook {*}$delivery
+    set html [dict get [browse GET /billing/checkout/credits-100] body]
+    list [regexp -all {value="bill_[A-Za-z0-9]+"} $html] [$stripe count customers retrieve_payment_method]
+} -cleanup stop_http -result {1 1}
+
 test checkout-local {attached card is offered by local ID and used on the intent or subscription} -setup start_http -body {
     set customer [deliver_card $uid pm_owned]
     deliver_card $uid pm_hidden limited

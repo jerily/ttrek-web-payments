@@ -28,7 +28,7 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
 | `use_stripe_customer_session` | Defaults to `false`. Checkout lists eligible saved cards from the buyer’s local billing records. Set to `true` to use Stripe’s Payment Element saved-card picker. |
-| `stripe_usage` | SetupIntent usage for newly opened save-card checkouts. Defaults to `off_session`. Use `on_session` for cards intended for use while the customer is present. |
+| `stripe_usage` | With the default `off_session`, new one-time checkouts save the card for future use. With `on_session`, one-time checkout does not request saving. Explicit save-card checkouts use the configured value as their SetupIntent usage. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
 ### Page templates
