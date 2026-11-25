@@ -54,6 +54,7 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
 foreach {profile config expected} {
+    default {} {postal_code}
     full {checkout_fields full} {name line1 line2 city state postal_code country}
     custom {custom_fields {email phone country}} {email phone country}
 } {
@@ -73,3 +74,32 @@ test http-webhook {malformed webhook has a bounded response without login or CSR
     set result [$router dispatch {method POST path /billing/webhook headers {stripe-signature nope} body {}} {}]
     list [dict get $result statusCode] [dict get $result body]
 } -cleanup stop_http -result {400 {Invalid webhook delivery.}}
+
+test http-form-validation {browser actions enforce their operation schemas after CSRF verification} -setup start_http -body {
+    set statuses {}
+    foreach {path fields} {
+        submit {}
+        submit {order invalid}
+        cancel {subscription sub_fixture mode unknown}
+        reload/confirm {unexpected field}
+        auto-reload {consent yes minimum 1}
+        auto-reload {enabled 0 consent yes}
+        auto-reload {enabled 0}
+        reload/confirm {}
+    } {
+        lappend statuses [dict get [browse POST /billing/$path [list csrf $csrf {*}$fields]] statusCode]
+    }
+    set statuses
+} -cleanup stop_http -result {400 400 400 400 400 400 303 404}
+
+test http-reload-consent {the signed-in customer can submit the complete opt-in form} -setup {
+    start_http {auto_reload_enabled true}
+} -body {
+    set setup [$service checkout $uid]
+    set step [$service submit $uid [dict get $setup id]]
+    set intent [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
+    $stripe card [dict get $intent customer] pm_fixture
+    set terms [::web::payments::quote [dict get [$service catalog] credits-100]]
+    set pack credits-100~[::web::payments::quote_tag $terms]
+    dict get [browse POST /billing/auto-reload [list csrf $csrf consent yes minimum 10 pack $pack method pm_fixture]] statusCode
+} -cleanup stop_http -result 303

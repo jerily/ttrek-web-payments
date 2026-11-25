@@ -23,7 +23,7 @@ proc ::web::payments::controls {fields} {
 # Serve a page from the package's own templates and allow Stripe's hosted Elements.
 proc ::web::payments::page {name fields} {
     variable root
-    set source [::web::user::read_text [file join $root assets $name.html.jinja]]
+    set source [::web::user::read_text [file join $root templates $name.html.jinja]]
     set html [::jinja2::render $source [::tjson::typed_to_json [list M $fields]]]
     set result [::web::user::response 200 $html]
     dict set result headers content-security-policy [join {
@@ -154,6 +154,7 @@ oo::define ::web::payments::Service {
         if {![::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
             ::web::payments::fail 403 "Invalid CSRF token."
         }
+        ::web::user::validate_form $request $form [dict get $operations $action]
         switch -- $action {
             submit - recover {
                 if {$action eq "submit"} {set step [my submit $uid [dict getdef $form order ""]]} else {set step [my recover $uid]}

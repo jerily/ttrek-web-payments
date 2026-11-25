@@ -12,8 +12,10 @@ install:
 	install -d "$(PACKAGE_DIR)/library"
 	install -m 644 pkgIndex.tcl "$(PACKAGE_DIR)/"
 	install -m 644 library/*.tcl "$(PACKAGE_DIR)/library/"
-	install -d "$(PACKAGE_DIR)/assets" "$(PACKAGE_DIR)/sql"
+	install -d "$(PACKAGE_DIR)/assets" "$(PACKAGE_DIR)/sql" "$(PACKAGE_DIR)/templates" "$(PACKAGE_DIR)/schemas"
 	install -m 644 assets/* "$(PACKAGE_DIR)/assets/"
+	install -m 644 templates/*.jinja "$(PACKAGE_DIR)/templates/"
+	install -m 644 schemas/*.json "$(PACKAGE_DIR)/schemas/"
 	install -m 644 sql/*.json "$(PACKAGE_DIR)/sql/"
 	install -m 644 api.json "$(PACKAGE_DIR)/"
 

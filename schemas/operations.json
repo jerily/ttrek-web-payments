@@ -1,0 +1,154 @@
+{
+  "submit": {
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/x-www-form-urlencoded": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "csrf": {
+                "type": "string",
+                "minLength": 1
+              },
+              "order": {
+                "type": "string",
+                "pattern": "^checkout_[A-Za-z0-9]{27}$"
+              }
+            },
+            "required": [
+              "csrf",
+              "order"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  },
+  "cancel": {
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/x-www-form-urlencoded": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "csrf": {
+                "type": "string",
+                "minLength": 1
+              },
+              "subscription": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "period_end",
+                  "immediate"
+                ]
+              }
+            },
+            "required": [
+              "csrf",
+              "subscription",
+              "mode"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  },
+  "preferences": {
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/x-www-form-urlencoded": {
+          "schema": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "csrf": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "enabled": {
+                    "type": "string",
+                    "enum": [
+                      "0"
+                    ]
+                  }
+                },
+                "required": [
+                  "csrf",
+                  "enabled"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "csrf": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minimum": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,8}$"
+                  },
+                  "pack": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,128}~[a-f0-9]{64}$"
+                  },
+                  "method": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "consent": {
+                    "type": "string",
+                    "enum": [
+                      "yes"
+                    ]
+                  }
+                },
+                "required": [
+                  "csrf",
+                  "minimum",
+                  "pack",
+                  "method",
+                  "consent"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "recover": {
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/x-www-form-urlencoded": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "csrf": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "csrf"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}
