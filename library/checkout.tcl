@@ -26,9 +26,21 @@ oo::define ::web::payments::Service {
         set id [::web::payments::new_id checkout]
         my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms status 'ready' created_at :now} \
             [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
+        return [my CheckoutDetails $id $kind $title $terms]
+    }
+
+    method CheckoutDetails {id kind title terms} {
         return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields \
             allowed_payment_methods [join [dict get $config allowed_payment_methods]] \
             link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
+    }
+
+    method ReservedOrder {uid id} {
+        set account [my Account $uid]
+        set row [lindex [my Select wp_orders {quote} {account=:account AND id=:id AND kind='payment' AND offer=''} \
+            [dict create account [dict get $account id] id $id]] 0]
+        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        return [my CheckoutDetails $id payment "Order payment" [dict get $row quote]]
     }
 
     # Store the returned Stripe ID without overwriting an earlier successful webhook.

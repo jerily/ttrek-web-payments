@@ -53,6 +53,21 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
+test reserved-checkout {browser opens the existing buyer-scoped frozen quote} -setup start_http -body {
+    set id [dict get [$service order_checkout $uid 42000 usd] id]
+    set other [dict get [$service order_checkout another-buyer 100 eur] id]
+    set response [browse GET /billing/orders/$id]
+    set body [dict get $response body]
+    set submitted [browse POST /billing/submit [list order $id csrf $csrf]]
+    set step [::tjson::json_to_simple [dict get $submitted body]]
+    set intent [$stripe get payment_intents [string range [dict get $step client_secret] 7 end]]
+    dict set intent status succeeded
+    $service webhook {*}[delivery $intent]
+    list [dict get $response statusCode] [string match {*data-amount="42000"*} $body] \
+        [string match "*name=\"order\" value=\"$id\"*" $body] [dict get [browse GET /billing/orders/$other] statusCode] \
+        [dict get $submitted statusCode] [$service payment_status $uid $id]
+} -cleanup stop_http -result {200 1 1 404 200 succeeded}
+
 foreach {profile config expected} {
     default {} {postal_code}
     full {checkout_fields full} {name line1 line2 city state postal_code country}
