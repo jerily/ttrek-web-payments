@@ -2,6 +2,8 @@ package require tcltest
 namespace import ::tcltest::test
 set root [file dirname [file dirname [file normalize [info script]]]]
 set auto_path [linsert $auto_path 0 $root]
+# Register the checkout explicitly when the same version is also installed.
+apply {{dir} {source [file join $dir pkgIndex.tcl]}} $root
 package require web-payments
 source [file join $root tests fixture.tcl]
 set keys [dict create stripe_secret_key sk_test_fixture stripe_webhook_secret whsec_fixture \

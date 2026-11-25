@@ -4,6 +4,7 @@ package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require tpersist 0.1.8
 package require web-core 0.1
+package require topenapi 0.2
 package require web-user 1.0
 package require jinja2 0.2
 package require web-payments::manifest 0.1
@@ -58,10 +59,11 @@ proc ::web::payments::stripe_keys {publishable secret} {
 }
 
 oo::class create ::web::payments::Service {
-    variable db tenant users config stripe webhookSecret fileOffers checkoutFields live prefix aead mac ownedKeys
+    variable db tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
+        set operations [::web::user::read_operations [file join $::web::payments::root schemas operations.json] {}]
         set options [::web::core::options {-store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
         set store [dict get $options -store]
         set db [dict get $store -connection]

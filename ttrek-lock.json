@@ -737,6 +737,7 @@
     "tcl": "^9.1.0",
     "tink-tcl": "^20240704.0.3",
     "tjson": "^1.0.30",
+    "topenapi": "^0.2.0",
     "tpersist": "^0.1.8",
     "tpersist-sqlite": "^0.1.8",
     "tsession-sqlite": "^1.0.2",

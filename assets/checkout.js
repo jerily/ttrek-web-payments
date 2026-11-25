@@ -3,7 +3,7 @@
 // Keep card data inside Stripe's iframe; submit billing fields directly to Stripe.
 function checkout(form, stripe) {
     const mode = form.dataset.mode;
-    const options = {mode, currency: form.dataset.currency, paymentMethodTypes: ["card"]};
+    const options = {mode, currency: form.dataset.currency, allowedPaymentMethodTypes: ["card"]};
     if (mode !== "setup") options.amount = Number(form.dataset.amount);
     const elements = stripe.elements(options);
     const inputs = Array.from(form.querySelectorAll("[data-billing]"));

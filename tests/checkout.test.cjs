@@ -56,6 +56,7 @@ for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["paymen
     test(mode + " confirms the " + step + " returned after Submit", async () => {
         const ctx = browser(mode, {postal_code: "90210", country: "us", email: "buyer@example.com"}, step);
         assert.deepEqual(ctx.calls.map(call => call[0]), ["elements", "createElement"]);
+        assert.deepEqual(Array.from(ctx.calls[0][1].allowedPaymentMethodTypes), ["card"]);
         const fields = ctx.calls[1][2].fields.billingDetails;
         assert.equal(fields.address.postalCode, "never");
         assert.equal(fields.email, "never");

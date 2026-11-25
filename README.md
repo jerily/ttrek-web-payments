@@ -8,7 +8,7 @@ A mountable Tcl billing page with deferred Stripe checkout, saved cards, subscri
 package require web-payments
 ::web::payments::initdb $connection
 set config [dict create stripe_publishable_key $publishableKey \
-    catalog_file /etc/myapp/billing-catalog.json checkout_fields minimal \
+    catalog_file /etc/myapp/billing-catalog.json \
     cancellation_modes {period_end immediate} auto_reload_enabled true]
 set secrets [dict create stripe_secret_key $secretKey stripe_webhook_secret $endpointSecret]
 set billing [::web::payments::mount $router -user $users -store [dict get $users -store] \
@@ -42,6 +42,8 @@ Call `$service payment_status $uid $id` on return or from a reconciliation worke
 Opening checkout reserves a local quote. Submit validates Stripe Elements, checks the quote and creates the intent. Retrying the same submission reuses it. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
 
 Register the HTTPS endpoint `/billing/webhook` for v1 snapshot events. Subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, and `setup_intent.succeeded`. To update the billing history between visits, also subscribe to the relevant charge, invoice, customer.subscription, and payment_method events. Supply the original bytes as `request.rawBody`, a base64 body with `isBase64Encoded`, or unchanged UTF-8 text. A verified success credits the purchased pack exactly once.
+
+The four browser POST routes verify the session CSRF token and validate submitted fields with `topenapi` before running a payment action. Their request contracts are in [schemas/operations.json](schemas/operations.json).
 
 ## Credits and workers
 
