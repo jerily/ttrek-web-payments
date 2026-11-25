@@ -27,6 +27,7 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 | `catalog_file` | Reads the JSON catalog at mount time. Without a file, offers come from active Stripe prices and their products. |
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
+| `use_stripe_customer_session` | Defaults to `false`. Checkout lists eligible saved cards from the buyer’s local billing records. Set to `true` to use Stripe’s Payment Element saved-card picker. |
 | `stripe_usage` | SetupIntent usage for newly opened save-card checkouts. Defaults to `off_session`. Use `on_session` for cards intended for use while the customer is present. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
@@ -42,9 +43,9 @@ Call `$service payment_status $uid $id` on return or from a reconciliation worke
 
 ## Checkout and events
 
-Signed-in buyers can select an eligible saved card in Stripe’s Payment Element for order payments, catalog purchases and subscriptions. The save-card page asks permission to show the card at future checkouts. Older cards with unspecified redisplay permission stay hidden. Buyers can always enter a new card.
+Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
 
-Opening checkout reserves a local quote. Submit validates Stripe Elements, checks the quote and creates the intent. Retrying the same submission reuses it. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
+Opening checkout reserves a local quote. Submit checks the quote and creates the intent. For a locally selected card, the server verifies it with Stripe for the signed-in customer before returning the on-session confirmation step. Card entry uses Stripe Elements. Retrying the same submission reuses the original Stripe object. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
 
 Register the HTTPS endpoint `/billing/webhook` for v1 snapshot events. Subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, and `setup_intent.succeeded`. To update the billing history between visits, also subscribe to the relevant charge, invoice, customer.subscription, and payment_method events. Supply the original bytes as `request.rawBody`, a base64 body with `isBase64Encoded`, or unchanged UTF-8 text. A verified success credits the purchased pack exactly once.
 

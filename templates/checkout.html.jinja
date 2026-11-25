@@ -19,6 +19,14 @@
         data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">
     <input type="hidden" name="order" value="{{ id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if saved_cards %}
+    <label>Payment method
+      <select name="saved_card">
+        {% for card in saved_cards %}<option value="{{ card.id }}">{{ card.label }} · {{ card.detail }}</option>{% endfor %}
+        <option value="">Use a new card</option>
+      </select>
+    </label>
+    {% endif %}
     <div id="payment-element"></div>
     {% for field in controls %}
     <label>{{ field.label }}

@@ -53,7 +53,7 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
-test saved-checkout {only the signed-in buyer's customer session reaches the checkout page} -setup start_http -body {
+test saved-checkout {only the signed-in buyer's customer session reaches the checkout page} -setup {start_http {use_stripe_customer_session true}} -body {
     set setup [dict get [$service checkout $uid] id]
     $service submit $uid $setup
     set buyer [dict get [$stripe create_params $setup] customer]
@@ -162,3 +162,73 @@ test http-reload-consent {the signed-in customer can submit the complete opt-in 
     set pack credits-100~[::web::payments::quote_tag $terms]
     dict get [browse POST /billing/auto-reload [list csrf $csrf consent yes minimum 10 pack $pack method pm_fixture]] statusCode
 } -cleanup stop_http -result 303
+
+# Deliver a signed Stripe card snapshot through the real webhook handler.
+proc deliver_card {owner method {allow always}} {
+    set setup [dict get [$::service checkout $owner] id]
+    $::service submit $owner $setup
+    set customer [dict get [$::stripe create_params $setup] customer]
+    $::stripe card $customer $method $allow
+    set data [dict create id [list S $method] object {S payment_method} type {S card} \
+        customer [list S $customer] allow_redisplay [list S $allow] \
+        card {M {brand {S visa} last4 {S 4242} exp_month {N 2} exp_year {N 2032}}}]
+    $::service webhook {*}[signed_delivery $data evt_$method payment_method.attached]
+    return $customer
+}
+
+test checkout-local {attached card is offered by local ID and used on the intent or subscription} -setup start_http -body {
+    set customer [deliver_card $uid pm_owned]
+    deliver_card $uid pm_hidden limited
+    deliver_card other pm_other
+    set result {}
+    foreach path [list /billing/orders/[dict get [$service order_checkout $uid 2300 usd] id] /billing/checkout/monthly] {
+        set html [dict get [browse GET $path] body]
+        set methods [regexp -all -inline {value="(bill_[A-Za-z0-9]+)"} $html]
+        lassign $methods match card
+        regexp {name="order" value="([^"]+)"} $html -> id
+        set request [list csrf $csrf order $id saved_card $card]
+        set step [::tjson::json_to_simple [dict get [browse POST /billing/submit $request] body]]
+        set params [$stripe create_params $id]
+        lappend result [llength $methods] [string match {*Visa*4242*} $html] [string match {*pm_owned*} $html] \
+            [dict get $step payment_method] [dict getdef $params payment_method [dict getdef $params default_payment_method ""]] \
+            [dict get [browse POST /billing/submit $request] statusCode]
+    }
+    lappend result [$stripe count customer_sessions create] [$stripe count payment_methods list] \
+        [$stripe count payment_intents create] [$stripe count subscriptions create]
+} -cleanup stop_http -result {2 1 0 pm_owned pm_owned 200 2 1 0 pm_owned pm_owned 200 0 0 1 1}
+
+test checkout-card-ownership {saved cards require local ownership and current Stripe eligibility} -setup start_http -body {
+    set customer [deliver_card $uid pm_owned]
+    set order [dict get [$service order_checkout $uid 2300 usd] id]
+    set other [dict get [$service order_checkout other 2300 usd] id]
+    regexp {value="(bill_[A-Za-z0-9]+)"} [dict get [browse GET /billing/orders/$order] body] -> card
+    catch {$service submit other $other $card} msg opts
+    set ownership [dict get $opts -errorcode]
+    set setup [dict get [$service checkout $uid] id]
+    set setupCode [dict get [browse POST /billing/submit [list csrf $csrf order $setup saved_card $card]] statusCode]
+    $stripe card $customer pm_owned unspecified
+    set consent [dict get [browse POST /billing/submit [list csrf $csrf order $order saved_card $card]] statusCode]
+    $service webhook {*}[signed_delivery {id {S pm_owned} object {S payment_method} customer {N null}} evt_detach payment_method.detached]
+    set page [dict get [browse GET /billing/orders/$order] body]
+    list $ownership $setupCode $consent [string match {*name="saved_card"*} $page] \
+        [dict get [browse POST /billing/submit [list csrf $csrf order $order saved_card $card]] statusCode] [$stripe count payment_intents create]
+} -cleanup stop_http -result {{WEB PAYMENTS 404} 400 409 0 404 0}
+
+test local-card-retry {an interrupted create replays the initial choice and a bound intent permits another card} -setup start_http -body {
+    deliver_card $uid pm_first
+    deliver_card $uid pm_second
+    set id [dict get [$service order_checkout $uid 2300 usd] id]
+    set html [dict get [browse GET /billing/orders/$id] body]
+    lassign [regexp -all -inline {value="(bill_[A-Za-z0-9]+)"} $html] match first match second
+    set initial [$service submit $uid $id $first]
+    set update [::tpersist::db_values [::tpersist::db_update wp_orders] [dict create remote [::tpersist::db_null]] -expressions]
+    ::tpersist::db_execute $httpDb [::tpersist::db_where $update -expr {id=:id}] -params [dict create id $id]
+    catch {$service submit $uid $id $second} msg opts
+    set replay [$service submit $uid $id $first]
+    set replacement [$service submit $uid $id $second]
+    set newCard [$service submit $uid $id]
+    list [dict get $opts -errorcode] [expr {$initial eq $replay}] \
+        [expr {[dict get $initial client_secret] eq [dict get $replacement client_secret]}] \
+        [expr {[dict get $initial payment_method] ne [dict get $replacement payment_method]}] \
+        [dict exists $newCard payment_method] [$stripe count payment_intents create]
+} -cleanup stop_http -result {{WEB PAYMENTS 409} 1 1 1 0 2}

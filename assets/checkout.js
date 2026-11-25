@@ -1,7 +1,7 @@
 "use strict";
 
 // Keep card data inside Stripe's iframe; submit billing fields directly to Stripe.
-function checkout(form, stripe) {
+function cardEntry(form, stripe, onReady) {
     const mode = form.dataset.mode;
     const options = {mode, currency: form.dataset.currency, allowedPaymentMethodTypes: ["card"]};
     if (mode !== "setup") options.amount = Number(form.dataset.amount);
@@ -38,13 +38,13 @@ function checkout(form, stripe) {
             }
         });
     }
-    payment.on("ready", () => {form.querySelector("button").disabled = false;});
+    payment.on("ready", onReady);
     payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});
     payment.mount("#payment-element");
-    return async function submit() {
+    return async function submit(body) {
         const {error} = await elements.submit();
         if (error) throw error;
-        const step = await requestStep(form);
+        const step = await requestStep(form, body);
         if (step.mode === "complete") return;
         const details = {};
         for (const input of inputs) {
@@ -75,10 +75,56 @@ function checkout(form, stripe) {
     };
 }
 
+// Mount Elements on first use of card entry. Stored cards confirm on-session
+// with the method verified by the server and need no card-entry fields.
+function checkout(form, stripe) {
+    const picker = form.elements.namedItem("saved_card");
+    const button = form.querySelector("button");
+    const element = form.querySelector("#payment-element");
+    const inputs = form.querySelectorAll("[data-billing]");
+    let enterCard;
+    let ready = false;
+    function selectMethod() {
+        const saved = Boolean(picker?.value);
+        element.hidden = saved;
+        for (const input of inputs) {
+            input.disabled = saved;
+            input.closest("label").hidden = saved;
+        }
+        button.disabled = !saved && !ready;
+        if (!saved && !enterCard) {
+            enterCard = cardEntry(form, stripe, () => {
+                ready = true;
+                if (!picker?.disabled) button.disabled = false;
+            });
+        }
+    }
+    picker?.addEventListener("change", selectMethod);
+    selectMethod();
+    return async function submit() {
+        const body = new URLSearchParams(new FormData(form));
+        const saved = Boolean(picker?.value);
+        if (picker) picker.disabled = true;
+        try {
+            if (!saved) return await enterCard(body);
+            const step = await requestStep(form, body);
+            if (step.mode === "complete") return;
+            const data = {payment_method: step.payment_method,
+                return_url: new URL(form.dataset.return, location.origin).href};
+            const result = step.mode === "setup"
+                ? await stripe.confirmCardSetup(step.client_secret, data)
+                : await stripe.confirmCardPayment(step.client_secret, data);
+            if (result.error) throw result.error;
+        } finally {
+            if (picker) picker.disabled = false;
+        }
+    };
+}
+
 // Request only the signed-in buyer's existing checkout or pending reload.
-async function requestStep(form) {
+async function requestStep(form, body = new URLSearchParams(new FormData(form))) {
     const response = await fetch(form.action, {
-        method: "POST", credentials: "same-origin", body: new URLSearchParams(new FormData(form))
+        method: "POST", credentials: "same-origin", body
     });
     if (!response.ok) throw new Error(await response.text());
     return response.json();

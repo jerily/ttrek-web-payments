@@ -1,6 +1,6 @@
 {
   "name": "web-payments",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Mount Stripe billing, credit purchases and automatic reloads.",
   "url": "https://github.com/jerily/web-payments",
   "languages": [

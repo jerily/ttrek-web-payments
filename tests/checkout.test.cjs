@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "utf8");
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
-function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, customerSession) {
+function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, customerSession, picker) {
     const calls = [];
     const button = {disabled: true};
     const message = {};
@@ -21,9 +21,10 @@ function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, 
     });
     const form = {
         id: "checkout",
+        elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
         dataset: {key: "pk_test_fixture", customerSession, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
-        querySelector: () => button,
+        querySelector: selector => selector === "button" ? button : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
     };
@@ -38,19 +39,21 @@ function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods, 
                 async submit() {calls.push(["validate"]); return state.validation || {};}
             };
         },
+        async confirmCardPayment(secret, data) {calls.push(["confirmCardPayment", secret, data]); return state.confirmation || {};},
+        async confirmCardSetup(secret, data) {calls.push(["confirmCardSetup", secret, data]); return state.confirmation || {};},
         async confirmSetup(options) {calls.push(["confirmSetup", options]); return {};},
         async confirmPayment(options) {calls.push(["confirmPayment", options]); return state.confirmation || {};}
     };
     const state = {
         async fetch(url, opts) {
             calls.push(["fetch", url, opts.body.toString()]);
-            return {ok: true, json: async () => ({mode: step, client_secret: "secret_fixture"})};
+            return {ok: true, json: async () => ({mode: step, client_secret: "secret_fixture", payment_method: "pm_verified"})};
         }
     };
     vm.runInNewContext(source, {
         document: {querySelector(selector) {return selector === "#error" ? message : form;}},
         Stripe: () => fake, location, URL, URLSearchParams,
-        FormData: class extends URLSearchParams {constructor() {super({csrf: "proof", order: "checkout_fixture"});}},
+        FormData: class extends URLSearchParams {constructor() {super({csrf: "proof", order: "checkout_fixture"}); if (picker && !picker.disabled) this.set("saved_card", picker.value);}},
         fetch: (...args) => state.fetch(...args)
     });
     return {calls, state, message, form, button, inputs, select: value => change({value}), submit: () => submit({preventDefault() {}})};
@@ -145,3 +148,25 @@ test("a declined saved card can be replaced on the same checkout", async () => {
     assert.deepEqual(ctx.calls.filter(call => call[0] === "fetch").map(call => call[2]),
         ["csrf=proof&order=checkout_fixture", "csrf=proof&order=checkout_fixture"]);
 });
+
+for (const [mode, step, confirm] of [["payment", "payment", "confirmCardPayment"],
+                                     ["subscription", "setup", "confirmCardSetup"]]) {
+    test(mode + " uses the stored card without mounting Elements and allows a new card after decline", async () => {
+        const picker = {value: "bill_fixture", addEventListener(event, fn) {this.change = fn;}};
+        const ctx = browser(mode, {postal_code: ""}, step, undefined, undefined, undefined, picker);
+        assert.equal(ctx.inputs[0].disabled, true);
+        assert.equal(ctx.button.disabled, false);
+        ctx.state.confirmation = {error: {message: "Choose another card."}};
+        await ctx.submit();
+        assert.deepEqual(ctx.calls.map(call => call[0]), ["fetch", confirm]);
+        assert.match(ctx.calls[0][2], /saved_card=bill_fixture/);
+        assert.equal(ctx.calls[1][2].payment_method, "pm_verified");
+        assert.equal(ctx.message.textContent, "Choose another card.");
+        picker.value = "";
+        picker.change();
+        assert.equal(ctx.inputs[0].disabled, false);
+        ctx.state.confirmation = {};
+        await ctx.submit();
+        assert.equal(ctx.calls.at(-1)[0], "return");
+    });
+}

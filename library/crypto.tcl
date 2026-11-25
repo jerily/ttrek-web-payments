@@ -13,7 +13,9 @@ oo::define ::web::payments::Service {
 
     # Derive a tenant-specific searchable tag without exposing a Stripe identifier.
     method Tag {purpose value} {
-        binary encode hex [::tink::mac::compute $mac [encoding convertto utf-8 [list web-payments $tenant $purpose $value]]]
+        set digest [::tink::mac::compute $mac [encoding convertto utf-8 [list web-payments $tenant $purpose $value]]]
+        # SQLite binds a Tcl byte array as a BLOB even when it contains hex digits.
+        return [encoding convertfrom ascii [binary encode hex $digest]]
     }
 
     # Restore the customer reference in memory for a trusted server-side call.

@@ -11,6 +11,10 @@
                 "type": "string",
                 "minLength": 1
               },
+              "saved_card": {
+                "type": "string",
+                "pattern": "^(bill_[A-Za-z0-9]{27})?$"
+              },
               "order": {
                 "type": "string",
                 "pattern": "^checkout_[A-Za-z0-9]{27}$"
