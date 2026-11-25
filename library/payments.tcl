@@ -77,7 +77,7 @@ oo::class create ::web::payments::Service {
         set config [::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
-            disable_stripe_link true stripe_usage off_session
+            disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
@@ -90,7 +90,7 @@ oo::class create ::web::payments::Service {
         set prefix [dict get $options -prefix]
         if {$prefix eq ""} {set prefix [dict get $config prefix]}
         set prefix [::web::core::normalize_prefix $prefix false]
-        foreach option {auto_reload_enabled disable_stripe_link} {
+        foreach option {auto_reload_enabled disable_stripe_link use_stripe_customer_session} {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
@@ -206,4 +206,4 @@ namespace eval ::web::payments {
     }
     unset module
 }
-package provide web-payments 0.1.3
+package provide web-payments 0.1.4

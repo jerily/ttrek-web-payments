@@ -55,8 +55,12 @@ proc ::web::payments::summary {resource item} {
             }
         }
     }
-    return [dict create id $id label $label status $status detail $detail ending $ending \
+    set row [dict create id $id label $label status $status detail $detail ending $ending \
         created [day [dict getdef $item created 0]] type [dict getdef $item type ""]]
+    if {$resource eq "payment_methods"} {
+        dict set row allow_redisplay [dict getdef $item allow_redisplay unspecified]
+    }
+    return $row
 }
 
 oo::define ::web::payments::Service {
@@ -79,6 +83,26 @@ oo::define ::web::payments::Service {
             }
         }
         return $summary
+    }
+
+    # Read eligible cards from this buyer's encrypted billing records.
+    method CheckoutCards {account {billingId {}}} {
+        set owner [dict get $account id]
+        set filter {account=:account AND resource='payment_methods'}
+        set params [dict create account $owner]
+        if {$billingId ne ""} {
+            append filter { AND id=:id}
+            dict set params id $billingId
+        }
+        set cards {}
+        foreach row [my Select wp_billing {id,summary,external_id} $filter $params {created_at DESC,id DESC}] {
+            set context [list billing $owner payment_methods [dict get $row external_id]]
+            set card [my Unseal $context [dict get $row summary]]
+            if {[dict get $card type] eq "card" && [dict getdef $card allow_redisplay ""] eq "always"} {
+                dict set cards [dict get $row id] $card
+            }
+        }
+        return $cards
     }
 
     # Read the latest stored rows when Stripe is temporarily unavailable.

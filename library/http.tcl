@@ -51,8 +51,15 @@ oo::define ::web::payments::Service {
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
         if {[dict get $flow mode] ne "setup"} {
-            set customer [dict getdef [my Account $uid] customer ""]
-            if {$customer ne ""} {
+            set account [my Account $uid]
+            set customer [dict getdef $account customer ""]
+            if {![dict get $config use_stripe_customer_session]} {
+                set cards {}
+                dict for {id card} [my CheckoutCards $account] {
+                    lappend cards [::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
+                }
+                dict set view saved_cards [list L $cards]
+            } elseif {$customer ne ""} {
                 set session [$stripe customer_sessions create -params [list customer $customer \
                     {components[payment_element][enabled]} true \
                     {components[payment_element][features][payment_method_redisplay]} enabled]]
@@ -168,7 +175,7 @@ oo::define ::web::payments::Service {
         ::web::user::validate_form $request $form [dict get $operations $action]
         switch -- $action {
             submit - recover {
-                if {$action eq "submit"} {set step [my submit $uid [dict getdef $form order ""]]} else {set step [my recover $uid]}
+                if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
                 return [::web::user::response 200 [::tjson::typed_to_json [::web::payments::strings $step]] application/json]
             }
             cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}

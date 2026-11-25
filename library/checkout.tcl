@@ -74,8 +74,25 @@ oo::define ::web::payments::Service {
         return [dict create mode $kind client_secret [dict get $object client_secret]]
     }
 
+    method SelectedCard {account kind billingId} {
+        if {$billingId eq ""} {return ""}
+        if {$kind eq "setup" || [dict get $config use_stripe_customer_session]} {
+            ::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
+        }
+        set cards [my CheckoutCards $account $billingId]
+        if {![dict exists $cards $billingId]} {::web::payments::fail 404 "Saved card unavailable."}
+        set method [dict get $cards $billingId id]
+        set customer [dict get $account customer]
+        set card [$stripe customers retrieve_payment_method $customer $method]
+        if {[dict get $card id] ne $method || [dict getdef $card customer ""] ne $customer ||
+            [dict get $card type] ne "card" || [dict getdef $card allow_redisplay ""] ne "always"} {
+            ::web::payments::fail 409 "Saved card unavailable. Choose another payment method."
+        }
+        return $method
+    }
+
     # Create or recover the authenticated user's intent only when the form is submitted.
-    method submit {uid order} {
+    method submit {uid order {billingId {}}} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id] now [clock seconds]]
         set row [lindex [my Select wp_orders {*} \
@@ -90,24 +107,30 @@ oo::define ::web::payments::Service {
             set expand {{expand[]} latest_invoice.confirmation_secret {expand[]} pending_setup_intent}
         }
         set remote [dict getdef $row remote ""]
+        if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
+        set selected [my SelectedCard $account $kind $billingId]
         if {$remote ne ""} {
-            if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
-            return [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
+            set step [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
+            if {$selected ne ""} {dict set step payment_method $selected}
+            return $step
         }
         if {[clock seconds] - [dict get $row created_at] >= 82800} {
             ::web::payments::fail 409 "Checkout expired. Review billing before starting another."
         }
         if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
         set customer [my Customer $account]
-        # Freeze the Elements method list on first send so an unbound retry replays
-        # the same Stripe parameters, including for orders sent before this change.
+        # Freeze the local selection with the quote before sending the idempotent create.
         if {![dict get $row sent_at]} {
             if {$kind in {payment setup}} {dict set terms allowed_payment_method_types {card}}
+            dict set terms saved_card $billingId
             dict set params quote $terms
             my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0} \
                 [dict filter $params key now quote id]
             set terms [dict get [lindex [my Select wp_orders {quote} {id=:id} \
                 [dict filter $params key id]] 0] quote]
+        }
+        if {[dict getdef $terms saved_card ""] ne $billingId} {
+            ::web::payments::fail 409 "Retry the original payment method to finish the pending submission."
         }
         set fields [list customer $customer {metadata[web_payments_order]} $order]
         foreach type [dict getdef $terms allowed_payment_method_types {}] {
@@ -115,10 +138,12 @@ oo::define ::web::payments::Service {
         }
         switch -- $kind {
             payment {
+                if {$selected ne ""} {lappend fields payment_method $selected}
                 lappend fields amount [dict get $terms amount] currency [dict get $terms currency]
             }
             setup {lappend fields usage [dict getdef $terms usage off_session]}
             subscription {
+                if {$selected ne ""} {lappend fields default_payment_method $selected}
                 lappend fields {items[0][price]} [dict get $terms id] currency [dict get $terms currency] payment_behavior default_incomplete \
                     {payment_settings[payment_method_types][]} card \
                     {payment_settings[save_default_payment_method]} on_subscription {*}$expand
@@ -126,7 +151,9 @@ oo::define ::web::payments::Service {
         }
         set object [$stripe $resource create -params $fields -idempotency_key $order]
         my BindRemote $order [dict get $object id]
-        return [my Confirmation $kind $object]
+        set step [my Confirmation $kind $object]
+        if {$selected ne ""} {dict set step payment_method $selected}
+        return $step
     }
 
     # Read an owned one-time intent directly from Stripe, optionally canceling an unpaid intent.

@@ -36,8 +36,8 @@ oo::class create TestStripe {
     method existing {id} {dict set objects customers $id [dict create id $id livemode 0 metadata {}]}
 
     # Add a saved card for a known test customer.
-    method card {customer id} {
-        dict set objects payment_methods $id [dict create id $id object payment_method type card customer $customer \
+    method card {customer id {allow always}} {
+        dict set objects payment_methods $id [dict create id $id object payment_method type card customer $customer allow_redisplay $allow \
             card {brand visa last4 4242 exp_month 2 exp_year 2032}]
     }
 
@@ -144,6 +144,10 @@ proc delivery {object {eventId evt_test} {eventType payment_intent.succeeded}} {
     foreach k {id object customer currency status} {dict set data $k [list S [dict get $object $k]]}
     foreach k {amount amount_received} {dict set data $k [list N [dict get $object $k]]}
     dict set data metadata [::web::payments::strings [dict get $object metadata]]
+    return [signed_delivery $data $eventId $eventType]
+}
+
+proc signed_delivery {data eventId eventType} {
     set now [clock seconds]
     set event [list M [dict create id [list S $eventId] object {S event} type [list S $eventType] created [list N $now] \
         livemode {BOOL 0} data [list M [dict create object [list M $data]]]]]
