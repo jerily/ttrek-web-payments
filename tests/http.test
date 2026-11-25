@@ -70,6 +70,18 @@ foreach {profile config expected} {
     } -cleanup stop_http -result [list $expected $expected]
 }
 
+foreach {setting config wallet} {default {} never allowed {disable_stripe_link false} auto} {
+    test http-link-$setting {checkout and save-card forms carry the mount's Link setting} -setup [list start_http $config] -body {
+        set values {}
+        foreach path {/billing/checkout/credits-100 /billing/save-method /billing/checkout/monthly} {
+            set body [dict get [browse GET $path] body]
+            regexp {data-link-wallet="([^"]+)"} $body -> value
+            lappend values $value
+        }
+        set values
+    } -cleanup stop_http -result [lrepeat 3 $wallet]
+}
+
 test http-webhook {malformed webhook has a bounded response without login or CSRF} -setup start_http -body {
     set result [$router dispatch {method POST path /billing/webhook headers {stripe-signature nope} body {}} {}]
     list [dict get $result statusCode] [dict get $result body]

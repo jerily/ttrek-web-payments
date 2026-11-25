@@ -27,7 +27,8 @@ oo::define ::web::payments::Service {
         my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,status,created_at)
             VALUES (:id,:tenant,:account,:kind,:offer,:terms,'ready',:now)} \
             [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
-        return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields]
+        return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields \
+            link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
     }
 
     # Store the returned Stripe ID without overwriting an earlier successful webhook.

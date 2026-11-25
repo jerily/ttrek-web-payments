@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "utf8");
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
-function browser(mode, profile, step = mode) {
+function browser(mode, profile, step = mode, linkWallet) {
     const calls = [];
     const button = {disabled: true};
     const message = {};
@@ -17,7 +17,7 @@ function browser(mode, profile, step = mode) {
     const form = {
         id: "checkout",
         action: "https://billing.example/billing/submit",
-        dataset: {key: "pk_test_fixture", mode, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {key: "pk_test_fixture", mode, linkWallet, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: () => button,
         querySelectorAll: () => Object.entries(profile).map(([key, value]) => ({dataset: {billing: key}, value})),
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -57,6 +57,7 @@ for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["paymen
         const ctx = browser(mode, {postal_code: "90210", country: "us", email: "buyer@example.com"}, step);
         assert.deepEqual(ctx.calls.map(call => call[0]), ["elements", "createElement"]);
         assert.deepEqual(Array.from(ctx.calls[0][1].allowedPaymentMethodTypes), ["card"]);
+        assert.equal(ctx.calls[1][2].wallets.link, "never");
         const fields = ctx.calls[1][2].fields.billingDetails;
         assert.equal(fields.address.postalCode, "never");
         assert.equal(fields.email, "never");
@@ -69,6 +70,11 @@ for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["paymen
         assert.equal(params.return_url, "https://billing.example/billing/return");
     });
 }
+
+test("checkout allows Stripe to offer Link when configured", () => {
+    const ctx = browser("payment", {}, "payment", "auto");
+    assert.equal(ctx.calls[1][2].wallets.link, "auto");
+});
 
 test("two clicks while checkout is pending send one POST", async () => {
     const ctx = browser("payment", {});

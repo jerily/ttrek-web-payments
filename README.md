@@ -22,6 +22,7 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 | `checkout_fields minimal` | Default. Collects postal code alongside the Stripe-hosted card fields. Stripe can request a country or other details it requires. |
 | `checkout_fields full` | Adds name, street, apartment, city, state or region, postal code, and country. |
 | `custom_fields {name email postal_code}` | Collects the listed fields in order. Also accepts phone, line1, line2, city, state, and country. Can be paired with `checkout_fields custom`. |
+| `disable_stripe_link` | Defaults to true. Set to false to let Stripe offer Link to eligible customers in the Payment Element. |
 | `catalog_file` | Reads the JSON catalog at mount time. Without a file, offers come from active Stripe prices and their products. |
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
@@ -33,7 +34,7 @@ The [example catalog](examples/catalog.json) uses Stripe product, price, and leg
 
 A storefront can create a service with `prepare_mount -store $store -config $config -secret_config $secrets`. Matching Stripe keys can come from configuration or from `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY`. Each nonempty configuration value takes precedence over its corresponding variable. The mounted billing routes also require a webhook signing secret.
 
-Use `$service order_checkout $uid $amount $currency` in the transaction that freezes the host order. The amount is a server-calculated integer in minor currency units. Save the returned `id`. On payment submission call `$service submit $uid $id` and use its confirmation step with Stripe Elements. Retries use the same checkout and Stripe idempotency key.
+Use `$service order_checkout $uid $amount $currency` in the transaction that freezes the host order. The amount is a server-calculated integer in minor currency units. Save the returned `id`. For a host-rendered Payment Element, use the returned `link_wallet` value for `wallets.link`. On payment submission call `$service submit $uid $id` and use its confirmation step with Stripe Elements. Retries use the same checkout and Stripe idempotency key.
 
 Call `$service payment_status $uid $id` on return or from a reconciliation worker. It verifies the Stripe intent against the checkout and returns its status. A successful settlement also verifies the received amount. An `unbound` result means the checkout has no recorded remote intent yet. If submission was interrupted, retry the original `submit` to recover it within the retry window. Passing a final `true` to `payment_status` requests cancellation of a cancelable intent. Release reserved goods once Stripe reports `canceled`.
 
