@@ -26,6 +26,7 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 | `catalog_file` | Reads the JSON catalog at mount time. Without a file, offers come from active Stripe prices and their products. |
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
+| `stripe_usage` | SetupIntent usage for newly opened save-card checkouts. Defaults to `off_session`. Use `on_session` for cards intended for use while the customer is present. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
 The [example catalog](examples/catalog.json) uses Stripe product, price, and legacy plan IDs. Replace them with IDs from the configured Stripe account and mode. Give each offer a unique `lookup_key` or use its provider ID. Prices use integer minor units. One-time credit packs specify `metadata.credits`. Legacy entries in `plans` use `amount` and `interval`. Checkout supports fixed per-unit offers.

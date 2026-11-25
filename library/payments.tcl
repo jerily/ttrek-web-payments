@@ -75,7 +75,7 @@ oo::class create ::web::payments::Service {
         set config [::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
-            disable_stripe_link true
+            disable_stripe_link true stripe_usage off_session
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
             dict set config checkout_fields custom
@@ -91,6 +91,9 @@ oo::class create ::web::payments::Service {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
+        if {[dict get $config stripe_usage] ni {off_session on_session}} {
+            error "stripe_usage must be off_session or on_session"
+        }
         foreach mode [dict get $config cancellation_modes] {
             if {$mode ni {immediate period_end}} {error "unknown cancellation mode: $mode"}
         }

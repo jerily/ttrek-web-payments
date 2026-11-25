@@ -100,6 +100,7 @@ oo::class create TestStripe {
             }
             setup_intents {
                 dict set object object setup_intent
+                dict set object usage [dict get $params usage]
                 dict set object status requires_payment_method
                 dict set object client_secret secret_$id
             }

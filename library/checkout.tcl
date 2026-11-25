@@ -2,7 +2,7 @@ oo::define ::web::payments::Service {
     # Persist a local checkout quote without creating a Stripe intent or subscription.
     method checkout {uid {offerKey {}}} {
         set kind setup
-        set terms [dict create currency [dict get $config setup_currency]]
+        set terms [dict create currency [dict get $config setup_currency] usage [dict get $config stripe_usage]]
         set title "Save a payment method"
         if {$offerKey ne ""} {
             set offer [my Offer $offerKey]
@@ -85,9 +85,9 @@ oo::define ::web::payments::Service {
         set fields [list customer $customer {metadata[web_payments_order]} $order]
         switch -- $kind {
             payment {
-                lappend fields {payment_method_types[]} card amount [dict get $terms amount] currency [dict get $terms currency]
+                lappend fields amount [dict get $terms amount] currency [dict get $terms currency]
             }
-            setup {lappend fields {payment_method_types[]} card usage off_session}
+            setup {lappend fields usage [dict getdef $terms usage off_session]}
             subscription {
                 lappend fields {items[0][price]} [dict get $terms id] currency [dict get $terms currency] payment_behavior default_incomplete \
                     {payment_settings[payment_method_types][]} card \
