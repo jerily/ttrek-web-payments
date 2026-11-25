@@ -1,14 +1,7 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ title }} · Billing</title>
-  <link rel="stylesheet" href="{{ prefix }}/assets/billing.css">
-  <script defer src="https://js.stripe.com/endive/stripe.js"></script>
-  <script defer src="{{ prefix }}/assets/checkout.js"></script>
-</head>
-<body><main class="checkout">
+{% extends "page.html.jinja" %}
+{% block body %}
+{% include "assets.html.jinja" %}
+<div class="web-payments checkout">
   {% if back_url %}<a href="{{ back_url }}">← {{ back_label }}</a>{% else %}<a href="{{ prefix }}">← Billing</a>{% endif %}
   <h1>{{ title }}</h1>
   {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
@@ -40,4 +33,5 @@
     <button type="submit" disabled>{% if mode == "setup" %}Save payment method{% elif mode == "subscription" %}Subscribe{% else %}Pay {{ total }}{% endif %}</button>
     <noscript>Enable JavaScript to complete checkout.</noscript>
   </form>
-</main></body></html>
+</div>
+{% endblock %}

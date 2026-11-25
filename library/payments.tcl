@@ -8,7 +8,7 @@ package require web-core 0.1
 package require topenapi 0.2
 package require web-user 1.0
 package require jinja2 0.2
-package require web-payments::manifest 0.1.2
+package require web-payments::manifest 0.1.4
 
 namespace eval ::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -60,7 +60,7 @@ proc ::web::payments::stripe_keys {publishable secret} {
 }
 
 oo::class create ::web::payments::Service {
-    variable db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
+    variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
@@ -79,6 +79,8 @@ oo::class create ::web::payments::Service {
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
+            master_template {} templates {} template_renderer {} validate_templates true
+            title Billing properties {} assets_url {}
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
             dict set config checkout_fields custom
@@ -90,6 +92,9 @@ oo::class create ::web::payments::Service {
         set prefix [dict get $options -prefix]
         if {$prefix eq ""} {set prefix [dict get $config prefix]}
         set prefix [::web::core::normalize_prefix $prefix false]
+        if {[dict get $config template_renderer] eq {}} {
+            set templates [::web::payments::prepare_templates $config]
+        }
         foreach option {auto_reload_enabled disable_stripe_link use_stripe_customer_session} {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
         }

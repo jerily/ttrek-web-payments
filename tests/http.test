@@ -1,6 +1,6 @@
 # Mount the real web-user and billing packages with a signed-in SQLite-backed session.
 proc start_http {{settings {}}} {
-    global keys service stripe router httpDb handles cookie csrf uid
+    global keys service stripe router httpDb handles cookie csrf uid auth
     set ::env(ENV) LOCAL
     set httpDb [::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
     ::web::user::initdb $httpDb {db_dialect sqlite}
@@ -52,6 +52,62 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [string match {*data-billing="line1"*} $body] [string match {*sk_test*} $body] $before \
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
+
+test mount-layout {body-only master, child overrides, escaped properties and assets follow the mount} -setup {
+    start_http [dict create prefix /pay title Shop properties {banner {S {A&B}} prefix {S bogus}} \
+        templates [dict create page.html.jinja ignored banner.html.jinja {<aside>{{ banner }}</aside>}] \
+        master_template {<main data-brand="{{ brand }}">{% include "banner.html.jinja" %}{% block body %}{% endblock %}</main>}]
+} -body {
+    set id [dict get [$service order_checkout $uid 1200 usd] id]
+    set checks {}
+    foreach path [list /pay /pay/save-method /pay/checkout/monthly /pay/orders/$id] {
+        set response [browse GET $path]
+        set html [dict get $response body]
+        lappend checks [expr {[dict get $response statusCode] == 200 &&
+            [string match {*<main data-brand="Shop"><aside>A&amp;B</aside>*} $html] &&
+            [string match {*href="/pay/assets/billing.css"*} $html] &&
+            [string match {*src="/pay/assets/checkout.js"*} $html] == ($path ne "/pay") &&
+            [string match {*https://js.stripe.com/endive/stripe.js*} $html] == ($path ne "/pay") &&
+            [dict exists $response headers content-security-policy] &&
+            ($path eq "/pay" || [dict get $response headers cache-control] eq "private, no-store")}]
+    }
+    set recover [$service page billing {title {S Billing} prefix {S /pay} recover {BOOL 1}} $uid]
+    lappend checks [string match {*stripe.js*src="/pay/assets/checkout.js"*} [dict get $recover body]]
+} -cleanup stop_http -result {1 1 1 1 1}
+
+test mount-layout-isolation {two mounted services retain independent layouts} -setup {
+    start_http
+    set second [::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /second \
+        -secret_config [dict remove $keys aead_keyset mac_keyset] -config [dict create \
+        stripe_publishable_key pk_test_fixture catalog_file [file join $root examples catalog.json] \
+        master_template {<article>{% block body %}{% endblock %}</article>} assets_url /custom/assets/]]
+    use_fixture $second [TestStripe new]
+} -body {
+    set custom [dict get [browse GET /second/save-method] body]
+    set default [dict get [browse GET /billing/save-method] body]
+    list [string match {*<article>*href="/custom/assets/billing.css"*action="/second/submit"*} $custom] \
+        [string match {*<!doctype html>* · Billing</title>*href="/billing/assets/billing.css"*} $default]
+} -cleanup {$second destroy; stop_http} -result {1 1}
+
+test mount-layout-validation {invalid templates fail during mount unless validation is disabled} -setup start_http -body {
+    set invalid [dict create master_template {{% invalid %}}]
+    set options [dict merge $invalid {stripe_publishable_key pk_test_fixture}]
+    list [catch {::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /invalid \
+        -config $options -secret_config [dict remove $keys aead_keyset mac_keyset]}] \
+        [dict get [::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] page.html.jinja] \
+        [catch {::web::payments::prepare_templates {validate_templates sometimes}}]
+} -cleanup stop_http -result {1 {{% invalid %}} 1}
+
+test mount-layout-renderer {renderer owns loading and receives the template name and typed context} -setup {
+    proc render_payment {label name json} {
+        set view [::tjson::json_to_simple $json]
+        list $label $name [dict get $view prefix] [dict get $view title] [dict get $view assets] [dict get $view signed_in]
+    }
+    start_http [dict create template_renderer {render_payment host} master_template {{% invalid %}} \
+        properties {title {S ignored}}]
+} -body {
+    dict get [browse GET /billing] body
+} -cleanup {stop_http; rename render_payment {}} -result {host billing.html.jinja /billing Billing /billing/assets 1}
 
 test saved-checkout {only the signed-in buyer's customer session reaches the checkout page} -setup {start_http {use_stripe_customer_session true}} -body {
     set setup [dict get [$service checkout $uid] id]

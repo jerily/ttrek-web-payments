@@ -1,14 +1,7 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Billing</title>
-  <link rel="stylesheet" href="{{ prefix }}/assets/billing.css">
-  {% if recover %}<script defer src="https://js.stripe.com/endive/stripe.js"></script>
-  <script defer src="{{ prefix }}/assets/checkout.js"></script>{% endif %}
-</head>
-<body><main>
+{% extends "page.html.jinja" %}
+{% block body %}
+{% include "assets.html.jinja" %}
+<div class="web-payments">
   <header><h1>Billing</h1><a href="{{ prefix }}/save-method">Save a payment method</a></header>
   <section><h2>Credit balance</h2><p class="total">{{ balance }} credits</p>
     {% if offers %}<ul>{% for offer in offers %}<li><a href="{{ prefix }}/checkout/{{ offer.key }}">{{ offer.name }}</a>
@@ -50,4 +43,5 @@
     {% else %}<p>None yet.</p>{% endif %}
     {% if section.next %}<a href="{{ prefix }}?section={{ section.resource }}&amp;after={{ section.next }}">More {{ section.name }}</a>{% endif %}
   </section>{% endfor %}
-</main></body></html>
+</div>
+{% endblock %}

@@ -20,19 +20,22 @@ proc ::web::payments::controls {fields {defaults {}}} {
     return [list L $result]
 }
 
-# Serve a page from the package's own templates and allow Stripe's hosted Elements.
-proc ::web::payments::page {name fields} {
+# Compose the same named template set for a mounted service or artifact validation.
+proc ::web::payments::prepare_templates {{settings {}}} {
     variable root
-    set source [::web::user::read_text [file join $root templates $name.html.jinja]]
-    set html [::jinja2::render $source [::tjson::typed_to_json [list M $fields]]]
-    set result [::web::user::response 200 $html]
-    dict set result headers content-security-policy [join {
-        {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
-        {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
-        {connect-src 'self' https://*.stripe.com https://*.stripe.network}
-        {img-src 'self' data: https://*.stripe.com} {base-uri 'none'} {form-action 'self'} {frame-ancestors 'none'}
-    } {; }]
-    return $result
+    set validate [dict getdef $settings validate_templates true]
+    if {![string is boolean -strict $validate]} {error "validate_templates must be a boolean"}
+    set available {}
+    foreach name {page.html.jinja assets.html.jinja billing.html.jinja checkout.html.jinja} {
+        dict set available $name [::web::user::read_text [file join $root templates $name]]
+    }
+    set available [dict merge $available [dict getdef $settings templates {}]]
+    set master [dict getdef $settings master_template {}]
+    if {$master ne {}} {dict set available page.html.jinja $master}
+    if {$validate} {
+        dict for {name source} $available {::jinja2::validate $source -templates $available -path $name}
+    }
+    return $available
 }
 
 # Issue a same-site redirect after a billing mutation or Stripe return.
@@ -43,6 +46,33 @@ proc ::web::payments::redirect {prefix} {
 }
 
 oo::define ::web::payments::Service {
+    # Render an authenticated payment page with this mount's layout and Stripe policy.
+    method page {view fields uid} {
+        set name ${view}.html.jinja
+        set pagePrefix [lindex [dict get $fields prefix] 1]
+        set assets [dict get $config assets_url]
+        if {$assets eq {}} {set assets $pagePrefix/assets}
+        set grants [::web::user::permissions [dict get $users -store] $uid]
+        set context [dict merge [dict get $config properties] $fields [dict create \
+            view [list S $view] brand [list S [dict get $config title]] assets [list S [string trimright $assets /]] \
+            signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
+        set json [::tjson::typed_to_json [list M $context]]
+        set renderer [dict get $config template_renderer]
+        if {$renderer ne {}} {
+            set html [{*}$renderer $name $json]
+        } else {
+            set html [::jinja2::render [dict get $templates $name] $json -templates $templates -path $name]
+        }
+        set result [::web::user::response 200 $html]
+        dict set result headers content-security-policy [join {
+            {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
+            {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
+            {connect-src 'self' https://*.stripe.com https://*.stripe.network}
+            {img-src 'self' data: https://*.stripe.com} {base-uri 'none'} {form-action 'self'} {frame-ancestors 'none'}
+        } {; }]
+        return $result
+    }
+
     # Render a reserved local checkout with just the public Stripe key and quote.
     method CheckoutPage {uid csrf flow} {
         set terms [dict get $flow terms]
@@ -69,7 +99,7 @@ oo::define ::web::payments::Service {
         set display ""
         if {[dict exists $terms amount]} {set display [::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
-        set response [::web::payments::page checkout $view]
+        set response [my page checkout $view $uid]
         dict set response headers cache-control {private, no-store}
         return $response
     }
@@ -128,14 +158,14 @@ oo::define ::web::payments::Service {
             set cost [::web::payments::money [dict get $terms amount] [dict get $terms currency]]
             set settings "Buy [dict get $terms credits] credits for $cost when the balance drops below [dict get $account minimum]."
         }
-        set view [dict create prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
+        set view [dict create title {S Billing} prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
             immediate [list BOOL [expr {"immediate" in $modes}]] period_end [list BOOL [expr {"period_end" in $modes}]] \
             sections [list L $sections] offers [list L $offers] packs [list L $packs] cards [list L $cards] \
             automatic [list BOOL [dict get $config auto_reload_enabled]] enabled [list BOOL $enabled] \
             agreement [list S $settings] notice [list S [dict get $account notice]] \
             recover [list BOOL [expr {[dict getdef $pending status ""] eq "action_required"}]] \
             key [list S [dict get $config stripe_publishable_key]]]
-        ::web::payments::page billing $view
+        my page billing $view $uid
     }
 
     # Authenticate browser actions and route signed webhooks independently of browser sessions.

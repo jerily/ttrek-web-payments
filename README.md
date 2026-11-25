@@ -31,6 +31,31 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 | `stripe_usage` | SetupIntent usage for newly opened save-card checkouts. Defaults to `off_session`. Use `on_session` for cards intended for use while the customer is present. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
+### Page templates
+
+Use the same trusted Jinja layout source for account and billing mounts. The master supplies a `body` block. The packaged billing and checkout children include their stylesheet and load Stripe.js and checkout.js on checkout or reload recovery.
+
+```tcl
+set siteMaster [::web::user::read_text /etc/myapp/templates/page.html.jinja]
+dict set config master_template $siteMaster
+dict set config title {Example Shop}
+dict set config properties [dict create account_url [list S /members]]
+set billing [::web::payments::mount $router -prefix /pay -user $users \
+    -store [dict get $users -store] -config $config -secret_config $secrets]
+```
+
+| Mount config option | Behavior |
+| --- | --- |
+| `master_template` | Trusted template source replacing `page.html.jinja` on this mount. |
+| `templates` | Dictionary of template names and sources. Entries override the packaged templates. A nonempty `master_template` takes precedence over the dictionary’s `page.html.jinja`. |
+| `template_renderer` | Trusted Tcl command prefix called with a template filename and JSON context. The host owns template loading, validation, and rendering when it supplies this option. |
+| `validate_templates` | Defaults to true. Validates the composed templates at mount time with the built-in renderer. Call `::web::payments::prepare_templates $config` to prepare the same dictionary during packaging. |
+| `properties` | Extra typed template fields, e.g. `[dict create account_url [list S /members]]`. Package fields take precedence. |
+| `title` | Site name supplied to the master as `brand`. Defaults to `Billing`. The page supplies its own `title`. |
+| `assets_url` | Base URL for billing.css and checkout.js. Defaults to the page prefix plus `/assets`. Use a same-origin location permitted by the payment CSP. |
+
+Payment pages supply `view`, `prefix`, `signed_in`, and `permissions` to the layout. Use the billing `prefix` for payment actions and the account mount URL for account navigation. The same options apply to `prepare_mount`. A storefront rendering its own authenticated checkout can call `$service page checkout $typedFields $uid` on a service prepared with `-user`.
+
 The [example catalog](examples/catalog.json) uses Stripe product, price, and legacy plan IDs. Replace them with IDs from the configured Stripe account and mode. Give each offer a unique `lookup_key` or use its provider ID. Prices use integer minor units. One-time credit packs specify `metadata.credits`. Legacy entries in `plans` use `amount` and `interval`. Checkout supports fixed per-unit offers.
 
 ## One-time payments for a host order
