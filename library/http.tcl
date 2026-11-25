@@ -6,7 +6,7 @@ proc ::web::payments::strings {row} {
 }
 
 # Build checkout controls with browser autocomplete tokens and accessible labels.
-proc ::web::payments::controls {fields} {
+proc ::web::payments::controls {fields {defaults {}}} {
     set labels {name {Name on card} email Email phone Phone line1 {Street address} line2 {Apartment or suite}
         city City state {State or region} postal_code {ZIP or postal code} country {Country code (2 letters)}}
     set tokens {name cc-name email email phone tel line1 address-line1 line2 address-line2 city address-level2
@@ -14,7 +14,7 @@ proc ::web::payments::controls {fields} {
     set result {}
     foreach key $fields {
         set type [dict getdef {email email phone tel} $key text]
-        set row [dict create key $key label [dict get $labels $key] autocomplete [dict get $tokens $key] type $type]
+        set row [dict create key $key label [dict get $labels $key] autocomplete [dict get $tokens $key] type $type value [dict getdef $defaults $key {}]]
         lappend result [strings $row]
     }
     return [list L $result]

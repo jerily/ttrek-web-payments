@@ -21,7 +21,7 @@
     <div id="payment-element"></div>
     {% for field in controls %}
     <label>{{ field.label }}
-      <input data-billing="{{ field.key }}" type="{{ field.type }}" autocomplete="{{ field.autocomplete }}"
+      <input data-billing="{{ field.key }}" type="{{ field.type }}" autocomplete="{{ field.autocomplete }}" value="{{ field.value }}"
         {% if field.key == "country" %}pattern="[A-Za-z]{2}" maxlength="2"{% endif %}
         {% if field.key != "line2" and field.key != "state" %}required{% endif %}>
     </label>
