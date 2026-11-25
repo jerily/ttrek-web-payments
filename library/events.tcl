@@ -27,6 +27,19 @@ oo::define ::web::payments::Service {
             [dict filter $params key account job]
     }
 
+    # Refresh the currently attached card even if its attachment webhook was missed.
+    method SyncIntentCard {account customer intent} {
+        set method [dict getdef $intent payment_method ""]
+        if {[dict exists $method id]} {set method [dict get $method id]}
+        if {$method eq ""} {return}
+        try {
+            set card [$stripe customers retrieve_payment_method $customer $method]
+        } trap {STRIPE HTTP 404} {} {return}
+        if {[dict get $card id] eq $method && [dict getdef $card customer ""] eq $customer && [dict get $card type] eq "card"} {
+            my SaveSummary $account payment_methods $card
+        }
+    }
+
     # Authenticate Stripe's original bytes and atomically record the receipt and its effects.
     method webhook {bytes signature} {
         set event [::stripe::construct_event $bytes $signature $webhookSecret]
@@ -69,12 +82,14 @@ oo::define ::web::payments::Service {
                 my BindRemote [dict get $order id] [dict get $object id]
                 if {$type eq "payment_intent.succeeded"} {
                     my Credit $order $object
+                    if {[dict exists $order quote setup_future_usage]} {my SyncIntentCard $account $customer $object}
                 } elseif {$kind eq "reload" && $type in {payment_intent.payment_failed payment_intent.requires_action payment_intent.canceled}
                     && [dict get $order status] ne "paid"} {
                     my ReloadResponse $order $object
                 }
             } elseif {$name eq "setup_intent" && $kind eq "setup" && $type eq "setup_intent.succeeded"} {
                 my BindRemote [dict get $order id] [dict get $object id]
+                my SyncIntentCard $account $customer $object
                 my Update wp_orders {status 'complete'} {id=:order} [dict filter $params key order]
             }
         }

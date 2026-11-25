@@ -79,7 +79,7 @@ oo::define ::web::payments::Service {
         set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
-        foreach attr {currency amount interval count credits} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
+        foreach attr {currency amount interval count credits setup_future_usage} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
         if {[dict get $flow mode] ne "setup"} {
             set account [my Account $uid]
             set customer [dict getdef $account customer ""]

@@ -4,6 +4,7 @@
 function cardEntry(form, stripe, onReady) {
     const mode = form.dataset.mode;
     const options = {mode, currency: form.dataset.currency, allowedPaymentMethodTypes: ["card"]};
+    if (form.dataset.setupFutureUsage) options.setupFutureUsage = form.dataset.setupFutureUsage;
     if (mode !== "setup") options.amount = Number(form.dataset.amount);
     if (form.dataset.customerSession) options.customerSessionClientSecret = form.dataset.customerSession;
     const elements = stripe.elements(options);
@@ -65,7 +66,7 @@ function cardEntry(form, stripe, onReady) {
         };
         if (!savedCard) {
             const data = {billing_details: details};
-            if (mode === "setup") data.allow_redisplay = "always";
+            if (mode === "setup" || options.setupFutureUsage === "off_session") data.allow_redisplay = "always";
             confirmation.confirmParams.payment_method_data = data;
         }
         const result = step.mode === "setup"

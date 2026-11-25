@@ -22,6 +22,9 @@ oo::define ::web::payments::Service {
     }
 
     method NewCheckout {uid kind offerKey title terms} {
+        if {$kind eq "payment" && [dict get $config stripe_usage] eq "off_session"} {
+            dict set terms setup_future_usage off_session
+        }
         set account [my Account $uid]
         set id [::web::payments::new_id checkout]
         my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms status 'ready' created_at :now} \
@@ -117,7 +120,9 @@ oo::define ::web::payments::Service {
         if {[clock seconds] - [dict get $row created_at] >= 82800} {
             ::web::payments::fail 409 "Checkout expired. Review billing before starting another."
         }
-        if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
+        if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {
+            my CheckQuote [dict get $row offer] [dict remove $terms setup_future_usage]
+        }
         set customer [my Customer $account]
         # Freeze the local selection with the quote before sending the idempotent create.
         if {![dict get $row sent_at]} {
@@ -139,6 +144,7 @@ oo::define ::web::payments::Service {
         switch -- $kind {
             payment {
                 if {$selected ne ""} {lappend fields payment_method $selected}
+                if {[dict exists $terms setup_future_usage]} {lappend fields setup_future_usage [dict get $terms setup_future_usage]}
                 lappend fields amount [dict get $terms amount] currency [dict get $terms currency]
             }
             setup {lappend fields usage [dict getdef $terms usage off_session]}
