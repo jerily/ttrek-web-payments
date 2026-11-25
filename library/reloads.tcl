@@ -138,7 +138,7 @@ oo::define ::web::payments::Service {
             if {$customer eq ""} {return}
             set pi [$stripe payment_intents create -idempotency_key $job -params [list customer $customer \
                 amount [dict get $terms amount] currency [dict get $terms currency] payment_method [my Unseal [list reload-method [dict get $row account] [dict get $row consent]] [dict get $row method]] \
-                {payment_method_types[]} card off_session true confirm true {metadata[web_payments_order]} $job]]
+                off_session true confirm true {metadata[web_payments_order]} $job]]
             my ReloadResponse $row $pi $claim
         } trap {WEB PAYMENTS} {message opts} {
             my EndReload $job failed $message $claim

@@ -32,6 +32,14 @@ test checkout-1 {GET creates local KSUIDs and duplicate Submit recovers the same
         [$stripe count payment_intents create] [dict get $saved mode] [dict get $opts -errorcode]
 } -cleanup stop -result {{0 0} 1 1 1 setup {WEB PAYMENTS 404}}
 
+foreach {profile settings expected} {default {} off_session override {stripe_usage on_session} on_session} {
+    test setup-usage-$profile {SetupIntent creation uses the configured usage} -setup [list start $settings] -body {
+        set order [dict get [$service checkout $uid] id]
+        $service submit $uid $order
+        dict get [$stripe get setup_intents [dict get [stored orders $order] remote]] usage
+    } -cleanup stop -result $expected
+}
+
 test checkout-2 {changing the live price rejects the quote before creating an intent} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
     $stripe amount 1200
