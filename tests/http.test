@@ -53,6 +53,27 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
+test saved-checkout {only the signed-in buyer's customer session reaches the checkout page} -setup start_http -body {
+    set setup [dict get [$service checkout $uid] id]
+    $service submit $uid $setup
+    set buyer [dict get [$stripe create_params $setup] customer]
+    $service submit other [dict get [$service checkout other] id]
+    oo::objdefine $stripe method customer_sessions {action option fields} {
+        if {$action ne "create" || $option ne "-params" ||
+            [dict get $fields {components[payment_element][features][payment_method_redisplay]}] ne "enabled"} {
+            error "Expected a redisplay session"
+        }
+        return [dict create client_secret session_for_[dict get $fields customer]]
+    }
+    set id [dict get [$service order_checkout $uid 42000 usd] id]
+    set result {}
+    foreach path [list /billing/orders/$id /billing/checkout/monthly /billing/save-method] {
+        set page [browse GET $path]
+        lappend result [dict get $page statusCode] [string match "*data-customer-session=\"session_for_$buyer\"*" [dict get $page body]]
+    }
+    return $result
+} -cleanup stop_http -result {200 1 200 1 200 0}
+
 test reserved-checkout {browser opens the existing buyer-scoped frozen quote} -setup start_http -body {
     set id [dict get [$service order_checkout $uid 42000 usd] id]
     set other [dict get [$service order_checkout another-buyer 100 eur] id]

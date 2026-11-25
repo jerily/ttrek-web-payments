@@ -14,6 +14,7 @@
   {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
   {% if credits and credits != "0" %}<p>{{ credits }} account credits</p>{% endif %}
   <form id="checkout" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
+        {% if customer_session %}data-customer-session="{{ customer_session }}"{% endif %}
         data-allowed-payment-methods="{{ allowed_payment_methods }}"
         data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">
     <input type="hidden" name="order" value="{{ id }}">
@@ -26,7 +27,7 @@
         {% if field.key != "line2" and field.key != "state" %}required{% endif %}>
     </label>
     {% endfor %}
-    {% if mode == "setup" %}<p>Save this card for future payments. Automatic reloads require separate consent.</p>{% endif %}
+    {% if mode == "setup" %}<p>Save this card to your account and show it at future checkouts. Automatic reloads require separate consent.</p>{% endif %}
     <p role="alert" id="error"></p>
     <button type="submit" disabled>{% if mode == "setup" %}Save payment method{% elif mode == "subscription" %}Subscribe{% else %}Pay {{ total }}{% endif %}</button>
     <noscript>Enable JavaScript to complete checkout.</noscript>
