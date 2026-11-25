@@ -7,7 +7,7 @@ package require web-core 0.1
 package require topenapi 0.2
 package require web-user 1.0
 package require jinja2 0.2
-package require web-payments::manifest 0.1
+package require web-payments::manifest 0.1.2
 
 namespace eval ::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -59,14 +59,15 @@ proc ::web::payments::stripe_keys {publishable secret} {
 }
 
 oo::class create ::web::payments::Service {
-    variable db tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
+    variable db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
         set operations [::web::user::read_operations [file join $::web::payments::root schemas operations.json] {}]
-        set options [::web::core::options {-store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
+        set options [::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
         set store [dict get $options -store]
         set db [dict get $store -connection]
+        set tableSchema [dict get $options -table_schema]
         set tenant [dict get $store -tenant]
         if {$tenant eq ""} {error "a tenant is required"}
         set users [dict get $options -user]
@@ -141,8 +142,13 @@ oo::class create ::web::payments::Service {
         return $statement
     }
 
+    method Table {name} {
+        if {$tableSchema eq ""} {return $name}
+        return [::tpersist::db_table $name -schema $tableSchema]
+    }
+
     method Select {table columns predicate {params {}} {sort {}} {limit {}}} {
-        set query [my Scoped [::tpersist::db_select $table -expr $columns] $predicate]
+        set query [my Scoped [::tpersist::db_select [my Table $table] -expr $columns] $predicate]
         if {$sort ne ""} {set query [::tpersist::db_order_by $query -expr $sort]}
         if {$limit ne ""} {set query [::tpersist::db_limit $query $limit]}
         dict get [::tpersist::db_execute $db $query -params $params] rows
@@ -159,11 +165,11 @@ oo::class create ::web::payments::Service {
     }
 
     method Update {table assignments predicate params {returning {}}} {
-        my Write [my Scoped [::tpersist::db_update $table] $predicate] $assignments $params $returning
+        my Write [my Scoped [::tpersist::db_update [my Table $table]] $predicate] $assignments $params $returning
     }
 
     method Insert {table assignments params {conflict {}} {returning {}}} {
-        set statement [::tpersist::db_insert $table]
+        set statement [::tpersist::db_insert [my Table $table]]
         if {$conflict ne ""} {set statement [::tpersist::db_on_conflict $statement $conflict {}]}
         dict set assignments tenant :tenant
         dict set params tenant $tenant
@@ -199,4 +205,4 @@ namespace eval ::web::payments {
     }
     unset module
 }
-package provide web-payments 0.1.1
+package provide web-payments 0.1.2

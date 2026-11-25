@@ -44,8 +44,7 @@ proc ::web::payments::redirect {prefix} {
 
 oo::define ::web::payments::Service {
     # Render a reserved local checkout with just the public Stripe key and quote.
-    method CheckoutPage {uid csrf key} {
-        set flow [my checkout $uid $key]
+    method CheckoutPage {csrf flow} {
         set terms [dict get $flow terms]
         set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
@@ -146,8 +145,9 @@ oo::define ::web::payments::Service {
             set csrf [::web::user::csrf $users issue $request $context {}]
             switch -- $action {
                 billing - billing_slash {return [my BillingPage $uid $csrf $request]}
-                checkout {return [my CheckoutPage $uid $csrf [dict get $path offer]]}
-                setup {return [my CheckoutPage $uid $csrf ""]}
+                checkout {return [my CheckoutPage $csrf [my checkout $uid [dict get $path offer]]]}
+                order {return [my CheckoutPage $csrf [my ReservedOrder $uid [dict get $path id]]]}
+                setup {return [my CheckoutPage $csrf [my checkout $uid]]}
             }
         }
         set form [::web::user::form $request 8192]

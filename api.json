@@ -73,6 +73,14 @@
       }
     },
     {
+      "id": "order",
+      "summary": "Pay a previously reserved order at its frozen amount.",
+      "methods": ["GET"],
+      "path": "/orders/:id",
+      "handler": ["::web::payments::dispatch", {"bind": "config"}, "order"],
+      "access": {"signedIn": true}
+    },
+    {
       "id": "setup",
       "summary": "Setup.",
       "methods": [

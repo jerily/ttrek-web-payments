@@ -44,7 +44,7 @@ oo::define ::web::payments::Service {
         if {[dict exists $customer id]} {set customer [dict get $customer id]}
         if {$customer eq ""} {
             if {$type eq "payment_method.detached"} {
-                set query [my Scoped [::tpersist::db_delete wp_billing] {resource='payment_methods' AND external_id=:tag}]
+                set query [my Scoped [::tpersist::db_delete [my Table wp_billing]] {resource='payment_methods' AND external_id=:tag}]
                 ::tpersist::db_execute $db $query -params [dict create tag [my Tag payment_methods [dict get $object id]]]
             }
             return
