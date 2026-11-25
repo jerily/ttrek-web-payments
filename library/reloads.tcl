@@ -28,13 +28,14 @@ oo::define ::web::payments::Service {
             dict set params method [my Seal [list reload-method [dict get $account id] [dict get $params id]] $method]
         }
         ::tpersist::db_transaction $db {
-            my Sql {UPDATE wp_accounts SET enabled=0 WHERE tenant=:tenant AND id=:account} $params
-            my Sql {UPDATE wp_consents SET revoked_at=:now WHERE tenant=:tenant AND account=:account AND revoked_at IS NULL} $params
+            my Update wp_accounts {enabled 0} {id=:account} [dict filter $params key account]
+            my Update wp_consents {revoked_at :now} {account=:account AND revoked_at IS NULL} \
+                [dict filter $params key now account]
             if {$enabled} {
-                my Sql {INSERT INTO wp_consents (id,tenant,account,method,offer,quote,minimum,accepted_at)
-                    VALUES (:id,:tenant,:account,:method,:key,:terms,:minimum,:now)} $params
-                my Sql {UPDATE wp_accounts SET enabled=1,armed=1,minimum=:minimum,offer=:key,
-                    consent=:id,notice='' WHERE tenant=:tenant AND id=:account} $params
+                my Insert wp_consents {id :id account :account method :method offer :key quote :terms minimum :minimum accepted_at :now} $params
+                my Update wp_accounts {enabled 1 armed 1 minimum :minimum offer :key consent :id notice ''} \
+                    {id=:account} \
+                    [dict filter $params key minimum key id account]
             }
         }
     }
@@ -46,7 +47,7 @@ oo::define ::web::payments::Service {
         set col [dict get {-user_id uid -customer_id customer_tag} $key]
         if {$value eq ""} {error "empty scheduler target"}
         if {$key eq "-customer_id"} {set value [my Tag customer $value]}
-        return [lindex [my Sql "SELECT * FROM wp_accounts WHERE tenant=:tenant AND $col=:value" [dict create value $value]] 0]
+        return [lindex [my Select wp_accounts {*} "$col=:value" [dict create value $value]] 0]
     }
 
     # Reserve one reload for an opted-in account below its threshold.
@@ -56,13 +57,15 @@ oo::define ::web::payments::Service {
         if {$account eq {}} {return {}}
         set params [dict create account [dict get $account id] job [::web::payments::new_id reload] now [clock seconds]]
         ::tpersist::db_transaction $db {
-            set rows [my Sql {UPDATE wp_accounts SET reload_id=:job WHERE tenant=:tenant AND id=:account
-                AND enabled=1 AND armed=1 AND reload_id='' AND balance<minimum RETURNING consent} $params]
+            set rows [my Update wp_accounts {reload_id :job} \
+                {id=:account AND enabled=1 AND armed=1 AND reload_id='' AND balance<minimum} \
+                [dict filter $params key job account] {consent}]
             if {$rows eq {}} {return {}}
             dict set params consent [dict get [lindex $rows 0] consent]
-            my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,method,consent,status,created_at)
-                SELECT :job,:tenant,:account,'reload',offer,quote,method,id,'queued',:now FROM wp_consents
-                WHERE tenant=:tenant AND account=:account AND id=:consent} $params
+            set consent [lindex [my Select wp_consents {offer,quote,method} {account=:account AND id=:consent} \
+                [dict filter $params key account consent]] 0]
+            my Insert wp_orders {id :job account :account kind 'reload' offer :offer quote :quote method :method
+                consent :consent status 'queued' created_at :now} [dict merge $params $consent]
         }
         return [dict get $params job]
     }
@@ -72,8 +75,8 @@ oo::define ::web::payments::Service {
         ::web::payments::batch_limit $limit
         if {![dict get $config auto_reload_enabled]} {return {}}
         set jobs {}
-        foreach row [my Sql {SELECT uid FROM wp_accounts WHERE tenant=:tenant AND enabled=1 AND armed=1
-                AND reload_id='' AND balance<minimum ORDER BY id LIMIT :limit} [dict create limit $limit]] {
+        foreach row [my Select wp_accounts {uid} \
+            {enabled=1 AND armed=1 AND reload_id='' AND balance<minimum} {} {id} $limit] {
             set id [my schedule -user_id [dict get $row uid]]
             if {$id ne ""} {lappend jobs $id}
         }
@@ -84,15 +87,18 @@ oo::define ::web::payments::Service {
     method EndReload {job status notice {claim {}}} {
         set params [dict create id $job status $status notice $notice claim $claim]
         ::tpersist::db_transaction $db {
-            set row [lindex [my Sql {UPDATE wp_orders SET status=:status,claim='',lease_until=0
-                WHERE tenant=:tenant AND id=:id AND status NOT IN ('paid','skipped')
-                AND (:claim='' OR claim=:claim) RETURNING account,consent} $params] 0]
+            set row [lindex [my Update wp_orders {status :status claim '' lease_until 0} \
+                {id=:id AND status NOT IN ('paid','skipped') AND (:claim='' OR claim=:claim)} \
+                [dict filter $params key status id claim] {account,consent}] 0]
             if {$row eq {}} {return}
             set params [dict merge $params $row]
             dict set params hold [expr {$status in {review action_required} ? $job : ""}]
-            my Sql {UPDATE wp_accounts SET reload_id=:hold, notice=:notice,
-                enabled=CASE WHEN consent=:consent AND :status<>'skipped' THEN 0 ELSE enabled END
-                WHERE tenant=:tenant AND id=:account AND reload_id=:id} $params
+            if {$status ne "skipped"} {
+                my Update wp_accounts {enabled 0} {id=:account AND reload_id=:id AND consent=:consent} \
+                    [dict filter $params key account id consent]
+            }
+            my Update wp_accounts {reload_id :hold notice :notice} {id=:account AND reload_id=:id} \
+                [dict filter $params key hold notice account id]
         }
     }
 
@@ -101,8 +107,9 @@ oo::define ::web::payments::Service {
         set job [dict get $params id]
         set claim [dict get $params claim]
         ::tpersist::db_transaction $db {
-            set account [lindex [my Sql {UPDATE wp_accounts SET reload_id=:id WHERE tenant=:tenant AND id=:account
-                AND enabled=1 AND consent=:consent AND reload_id=:id AND balance<minimum RETURNING customer} $params] 0]
+            set account [lindex [my Update wp_accounts {reload_id :id} \
+                {id=:account AND enabled=1 AND consent=:consent AND reload_id=:id AND balance<minimum} \
+                [dict filter $params key id account consent] {customer}] 0]
             if {$account eq {} || ![dict get $config auto_reload_enabled]} {
                 if {[dict get $row sent_at]} {
                     my EndReload $job review "An earlier charge needs reconciliation." $claim
@@ -113,8 +120,8 @@ oo::define ::web::payments::Service {
                 my EndReload $job review "An earlier charge needs reconciliation." $claim
                 return {}
             }
-            set marked [my Sql {UPDATE wp_orders SET sent_at=CASE WHEN sent_at=0 THEN :now ELSE sent_at END
-                WHERE tenant=:tenant AND id=:id AND claim=:claim AND status='working' RETURNING id} $params]
+            set marked [my Update wp_orders {sent_at :sent} {id=:id AND claim=:claim AND status='working'} \
+                [dict create id $job claim $claim sent [expr {[dict get $row sent_at] ? [dict get $row sent_at] : [dict get $params now]}]] id]
             if {$marked eq {}} {return {}}
         }
         return [my Unseal [list customer [dict get $params account]] [dict get $account customer]]
@@ -125,9 +132,9 @@ oo::define ::web::payments::Service {
         set now [clock seconds]
         set claim [::web::payments::new_id claim]
         set params [dict create id $job claim $claim now $now expiry [expr {$now+120}]]
-        set row [lindex [my Sql {UPDATE wp_orders SET status='working',claim=:claim,lease_until=:expiry
-            WHERE tenant=:tenant AND id=:id AND kind='reload' AND status IN ('queued','working')
-            AND lease_until<=:now RETURNING *} $params] 0]
+        set row [lindex [my Update wp_orders {status 'working' claim :claim lease_until :expiry} \
+            {id=:id AND kind='reload' AND status IN ('queued','working') AND lease_until<=:now} \
+            [dict filter $params key claim expiry id now] {*}] 0]
         if {$row eq {}} {return}
         set terms [dict get $row quote]
         dict set params account [dict get $row account]
@@ -165,8 +172,9 @@ oo::define ::web::payments::Service {
                 my EndReload $job failed "Reload failed. Review the saved card and enable reloads again." $claim
             }
             default {
-                my Sql {UPDATE wp_orders SET status='waiting',claim='',lease_until=0 WHERE tenant=:tenant AND id=:id
-                    AND status='working' AND claim=:claim} [dict create id $job claim $claim]
+                my Update wp_orders {status 'waiting' claim '' lease_until 0} \
+                    {id=:id AND status='working' AND claim=:claim} \
+                    [dict create id $job claim $claim]
             }
         }
     }
@@ -177,7 +185,7 @@ oo::define ::web::payments::Service {
         set limit [dict get $options -limit]
         ::web::payments::batch_limit $limit
         set filter ""
-        set params [dict create now [clock seconds] limit $limit]
+        set params [dict create now [clock seconds]]
         foreach key {-user_id -customer_id} {
             if {[dict get $options $key] eq ""} {continue}
             if {$filter ne ""} {error "choose a single target"}
@@ -187,8 +195,8 @@ oo::define ::web::payments::Service {
             set filter { AND account=:account}
         }
         set result {}
-        foreach item [my Sql "SELECT id FROM wp_orders WHERE tenant=:tenant AND kind='reload'
-                AND status IN ('queued','working') AND lease_until<=:now $filter ORDER BY created_at,id LIMIT :limit" $params] {
+        foreach item [my Select wp_orders {id} "kind='reload' AND status IN ('queued','working') AND lease_until<=:now $filter" \
+            $params {created_at,id} $limit] {
             set id [dict get $item id]
             try {
                 my ProcessOne $id
@@ -197,7 +205,7 @@ oo::define ::web::payments::Service {
                 dict set result $id retry
                 continue
             }
-            dict set result $id [dict get [lindex [my Sql {SELECT status FROM wp_orders WHERE tenant=:tenant AND id=:id} $item] 0] status]
+            dict set result $id [dict get [lindex [my Select wp_orders {status} {id=:id} $item] 0] status]
         }
         return $result
     }

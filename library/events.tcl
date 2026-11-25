@@ -9,16 +9,22 @@ oo::define ::web::payments::Service {
         set params [dict create job [dict get $order id] account [dict get $order account] reference [dict get $pi id] \
             amount [dict get $terms credits] id [::web::payments::new_id credit] now [clock seconds]]
         if {[dict get $params amount]>0} {
-            set saved [my Sql {INSERT INTO wp_ledger (id,tenant,account,reference,delta,created_at)
-                VALUES (:id,:tenant,:account,:reference,:amount,:now) ON CONFLICT (tenant,reference) DO NOTHING RETURNING id} $params]
+            set saved [my Insert wp_ledger {id :id account :account reference :reference delta :amount created_at :now} \
+                [dict remove $params job] {tenant reference} id]
             if {$saved ne {}} {
-                my Sql {UPDATE wp_accounts SET balance=balance+:amount,
-                    armed=CASE WHEN balance+:amount>=minimum THEN 1 WHEN reload_id=:job THEN 0 ELSE armed END
-                    WHERE tenant=:tenant AND id=:account} $params
+                set account [dict get $params account]
+                set totals [lindex [my Update wp_accounts {balance balance+:amount} {id=:account} \
+                    [dict create amount [dict get $params amount] account $account] {balance,minimum,reload_id}] 0]
+                if {[dict get $totals balance] >= [dict get $totals minimum]} {
+                    my Update wp_accounts {armed 1} {id=:account} [dict create account $account]
+                } elseif {[dict get $totals reload_id] eq [dict get $params job]} {
+                    my Update wp_accounts {armed 0} {id=:account} [dict create account $account]
+                }
             }
         }
-        my Sql {UPDATE wp_orders SET status='paid',claim='',lease_until=0 WHERE tenant=:tenant AND id=:job} $params
-        my Sql {UPDATE wp_accounts SET reload_id='',notice='' WHERE tenant=:tenant AND id=:account AND reload_id=:job} $params
+        my Update wp_orders {status 'paid' claim '' lease_until 0} {id=:job} [dict filter $params key job]
+        my Update wp_accounts {reload_id '' notice ''} {id=:account AND reload_id=:job} \
+            [dict filter $params key account job]
     }
 
     # Authenticate Stripe's original bytes and atomically record the receipt and its effects.
@@ -38,8 +44,8 @@ oo::define ::web::payments::Service {
         if {[dict exists $customer id]} {set customer [dict get $customer id]}
         if {$customer eq ""} {
             if {$type eq "payment_method.detached"} {
-                my Sql {DELETE FROM wp_billing WHERE tenant=:tenant AND resource='payment_methods' AND external_id=:tag} \
-                    [dict create tag [my Tag payment_methods [dict get $object id]]]
+                set query [my Scoped [::tpersist::db_delete wp_billing] {resource='payment_methods' AND external_id=:tag}]
+                ::tpersist::db_execute $db $query -params [dict create tag [my Tag payment_methods [dict get $object id]]]
             }
             return
         }
@@ -48,14 +54,15 @@ oo::define ::web::payments::Service {
         set params [dict create id [::web::payments::new_id receipt] event [dict get $event id] \
             type $type now [clock seconds] account [dict get $account id] order [dict getdef $object metadata web_payments_order ""]]
         ::tpersist::db_transaction $db {
-            if {[my Sql {INSERT INTO wp_events (id,tenant,external_id,event_type,received_at)
-                VALUES (:id,:tenant,:event,:type,:now) ON CONFLICT (tenant,external_id) DO NOTHING RETURNING id} $params] eq {}} {return}
+            if {[my Insert wp_events {id :id external_id :event event_type :type received_at :now} \
+                [dict filter $params key id event type now] {tenant external_id} {id}] eq {}} {return}
             set resources {subscription subscriptions invoice invoices payment_intent payment_intents
                 charge charges payment_method payment_methods}
             if {[dict exists $resources $name]} {
                 my SaveSummary $account [dict get $resources $name] $object [dict get $event created]
             }
-            set order [lindex [my Sql {SELECT * FROM wp_orders WHERE tenant=:tenant AND id=:order AND account=:account} $params] 0]
+            set order [lindex [my Select wp_orders {*} {id=:order AND account=:account} \
+                [dict filter $params key order account]] 0]
             if {$order eq {}} {return}
             set kind [dict get $order kind]
             if {$name eq "payment_intent" && $kind in {reload payment}} {
@@ -68,7 +75,7 @@ oo::define ::web::payments::Service {
                 }
             } elseif {$name eq "setup_intent" && $kind eq "setup" && $type eq "setup_intent.succeeded"} {
                 my BindRemote [dict get $order id] [dict get $object id]
-                my Sql {UPDATE wp_orders SET status='complete' WHERE tenant=:tenant AND id=:order} $params
+                my Update wp_orders {status 'complete'} {id=:order} [dict filter $params key order]
             }
         }
     }
@@ -77,8 +84,8 @@ oo::define ::web::payments::Service {
     method recover {uid} {
         set account [my Account $uid]
         set id [dict get $account reload_id]
-        set row [lindex [my Sql {SELECT remote FROM wp_orders WHERE tenant=:tenant AND id=:id
-            AND account=:account AND status='action_required'} [dict create id $id account [dict get $account id]]] 0]
+        set row [lindex [my Select wp_orders {remote} {id=:id AND account=:account AND status='action_required'} \
+            [dict create id $id account [dict get $account id]]] 0]
         if {$row eq {}} {::web::payments::fail 404 "No reload requires confirmation."}
         set pi [$stripe payment_intents retrieve [dict get $row remote]]
         if {[dict get $pi customer] ne [dict get $account customer]} {::web::payments::fail 404 "Payment not found."}

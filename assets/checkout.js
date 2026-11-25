@@ -18,9 +18,14 @@ function checkout(form, stripe) {
             fieldOptions[key] = "never";
         }
     }
+    const methods = (form.dataset.allowedPaymentMethods || "card google_pay apple_pay").split(/\s+/);
     const payment = elements.create("payment", {
         fields: {billingDetails: fieldOptions},
-        wallets: {link: form.dataset.linkWallet === "auto" ? "auto" : "never"}
+        wallets: {
+            googlePay: methods.includes("google_pay") ? "auto" : "never",
+            applePay: methods.includes("apple_pay") ? "auto" : "never",
+            link: form.dataset.linkWallet === "auto" ? "auto" : "never"
+        }
     });
     payment.on("ready", () => {form.querySelector("button").disabled = false;});
     payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});

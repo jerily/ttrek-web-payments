@@ -24,19 +24,23 @@ oo::define ::web::payments::Service {
     method NewCheckout {uid kind offerKey title terms} {
         set account [my Account $uid]
         set id [::web::payments::new_id checkout]
-        my Sql {INSERT INTO wp_orders (id,tenant,account,kind,offer,quote,status,created_at)
-            VALUES (:id,:tenant,:account,:kind,:offer,:terms,'ready',:now)} \
+        my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms status 'ready' created_at :now} \
             [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
         return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields \
+            allowed_payment_methods [join [dict get $config allowed_payment_methods]] \
             link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
     }
 
     # Store the returned Stripe ID without overwriting an earlier successful webhook.
     method BindRemote {order remote} {
-        set result [my Sql {UPDATE wp_orders SET remote=:remote,status=CASE WHEN status IN ('ready','sending')
-            THEN 'waiting' ELSE status END WHERE tenant=:tenant AND id=:id
-            AND (remote IS NULL OR remote=:remote) RETURNING id} [dict create id $order remote $remote]]
-        if {$result eq {}} {error "Stripe object does not match billing order"}
+        set params [dict create id $order remote $remote]
+        ::tpersist::db_transaction $db {
+            set result [my Update wp_orders {remote :remote} {id=:id AND (remote IS NULL OR remote=:remote)} \
+                $params id]
+            if {$result eq {}} {error "Stripe object does not match billing order"}
+            my Update wp_orders {status 'waiting'} {id=:id AND status IN ('ready','sending')} \
+                [dict create id $order]
+        }
     }
 
     # Return the confirmation step associated with a Stripe intent or subscription.
@@ -62,8 +66,9 @@ oo::define ::web::payments::Service {
     method submit {uid order} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id] now [clock seconds]]
-        set row [lindex [my Sql {SELECT * FROM wp_orders WHERE tenant=:tenant AND id=:id AND account=:account
-            AND kind IN ('payment','setup','subscription')} $params] 0]
+        set row [lindex [my Select wp_orders {*} \
+            {id=:id AND account=:account AND kind IN ('payment','setup','subscription')} \
+            [dict filter $params key id account]] 0]
         if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
         set kind [dict get $row kind]
         set resource [dict get {payment payment_intents setup setup_intents subscription subscriptions} $kind]
@@ -82,7 +87,20 @@ oo::define ::web::payments::Service {
         }
         if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
         set customer [my Customer $account]
+        # Freeze the Elements method list on first send so an unbound retry replays
+        # the same Stripe parameters, including for orders sent before this change.
+        if {![dict get $row sent_at]} {
+            if {$kind in {payment setup}} {dict set terms allowed_payment_method_types {card}}
+            dict set params quote $terms
+            my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0} \
+                [dict filter $params key now quote id]
+            set terms [dict get [lindex [my Select wp_orders {quote} {id=:id} \
+                [dict filter $params key id]] 0] quote]
+        }
         set fields [list customer $customer {metadata[web_payments_order]} $order]
+        foreach type [dict getdef $terms allowed_payment_method_types {}] {
+            lappend fields {allowed_payment_method_types[]} $type
+        }
         switch -- $kind {
             payment {
                 lappend fields amount [dict get $terms amount] currency [dict get $terms currency]
@@ -94,7 +112,6 @@ oo::define ::web::payments::Service {
                     {payment_settings[save_default_payment_method]} on_subscription {*}$expand
             }
         }
-        my Sql {UPDATE wp_orders SET sent_at=:now,status='sending' WHERE tenant=:tenant AND id=:id AND sent_at=0} $params
         set object [$stripe $resource create -params $fields -idempotency_key $order]
         my BindRemote $order [dict get $object id]
         return [my Confirmation $kind $object]
@@ -104,8 +121,7 @@ oo::define ::web::payments::Service {
     method payment_status {uid order {cancel false}} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id]]
-        set row [lindex [my Sql {SELECT * FROM wp_orders WHERE tenant=:tenant AND account=:account
-            AND id=:id AND kind='payment'} $params] 0]
+        set row [lindex [my Select wp_orders {*} {account=:account AND id=:id AND kind='payment'} $params] 0]
         if {$row eq {}} {::web::payments::fail 404 "Payment not found."}
         if {[dict get $row status] eq "paid"} {return succeeded}
         set remote [dict getdef $row remote ""]

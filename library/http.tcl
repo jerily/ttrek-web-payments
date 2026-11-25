@@ -49,7 +49,7 @@ oo::define ::web::payments::Service {
         set terms [dict get $flow terms]
         set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
-        foreach attr {id mode link_wallet} {dict set view $attr [list S [dict get $flow $attr]]}
+        foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
         set display ""
         if {[dict exists $terms amount]} {set display [::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
@@ -72,7 +72,7 @@ oo::define ::web::payments::Service {
         } trap {STRIPE} {message opts} {
             set codes [dict get $opts -errorcode]
             if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $opts $message}
-            set catalog [dict getdef [lindex [my Sql {SELECT offers FROM wp_catalog WHERE tenant=:tenant}] 0] offers {}]
+            set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
         }
         foreach offer [dict values $catalog] {
             set terms [::web::payments::quote $offer]
@@ -99,13 +99,13 @@ oo::define ::web::payments::Service {
             lappend sections [list M [dict create name [list S $name] resource [list S $resource] rows [list L $rows] \
                 next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
         }
-        set pending [lindex [my Sql {SELECT status FROM wp_orders WHERE tenant=:tenant AND id=:id AND account=:account} \
+        set pending [lindex [my Select wp_orders {status} {id=:id AND account=:account} \
             [dict create id [dict get $account reload_id] account [dict get $account id]]] 0]
         set modes [dict get $config cancellation_modes]
         set enabled [dict get $account enabled]
         set settings ""
         if {$enabled} {
-            set agreement [lindex [my Sql {SELECT quote FROM wp_consents WHERE tenant=:tenant AND id=:id AND account=:account} \
+            set agreement [lindex [my Select wp_consents {quote} {id=:id AND account=:account} \
                 [dict create id [dict get $account consent] account [dict get $account id]]] 0]
             set terms [dict get $agreement quote]
             set cost [::web::payments::money [dict get $terms amount] [dict get $terms currency]]

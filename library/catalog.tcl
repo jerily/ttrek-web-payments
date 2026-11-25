@@ -68,9 +68,12 @@ proc ::web::payments::quote {offer} {
 oo::define ::web::payments::Service {
     # Keep the last complete public catalog for billing pages during a Stripe outage.
     method StoreCatalog {offers} {
-        my Sql {INSERT INTO wp_catalog (id,tenant,offers) VALUES (:id,:tenant,:offers)
-            ON CONFLICT (tenant) DO UPDATE SET offers=excluded.offers WHERE wp_catalog.offers<>excluded.offers} \
-            [dict create id [::web::payments::new_id catalog] offers $offers]
+        set params [dict create id [::web::payments::new_id catalog] offers $offers]
+        ::tpersist::db_transaction $db {
+            if {[my Insert wp_catalog {id :id offers :offers} $params tenant id] eq {}} {
+                my Update wp_catalog {offers :offers} {offers<>:offers} [dict create offers $offers]
+            }
+        }
         return $offers
     }
 

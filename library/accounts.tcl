@@ -3,12 +3,11 @@ oo::define ::web::payments::Service {
     method Account {uid} {
         if {$uid eq ""} {error "user ID is required"}
         set params [dict create uid $uid]
-        set row [lindex [my Sql {SELECT * FROM wp_accounts WHERE tenant=:tenant AND uid=:uid} $params] 0]
+        set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
         if {$row ne {}} {return [my OpenAccount $row]}
         dict set params id [::web::payments::new_id pacct]
-        my Sql {INSERT INTO wp_accounts (id,tenant,uid) VALUES (:id,:tenant,:uid)
-                ON CONFLICT (tenant,uid) DO NOTHING} $params
-        return [my OpenAccount [lindex [my Sql {SELECT * FROM wp_accounts WHERE tenant=:tenant AND uid=:uid} $params] 0]]
+        my Insert wp_accounts {id :id uid :uid} $params {tenant uid}
+        return [my OpenAccount [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]]
     }
 
     # Create one Stripe customer per local account using a durably reserved idempotency key.
@@ -17,8 +16,8 @@ oo::define ::web::payments::Service {
         set id [dict get $account id]
         set now [clock seconds]
         set params [dict create id $id now $now]
-        set row [lindex [my Sql {UPDATE wp_accounts SET customer_since=CASE WHEN customer_since=0 THEN :now
-                ELSE customer_since END WHERE tenant=:tenant AND id=:id RETURNING customer,customer_since} $params] 0]
+        my Update wp_accounts {customer_since :now} {id=:id AND customer_since=0} $params
+        set row [lindex [my Select wp_accounts {customer,customer_since} {id=:id} [dict create id $id]] 0]
         if {[dict getdef $row customer ""] ne ""} {return [my Unseal [list customer $id] [dict get $row customer]]}
         if {$now - [dict get $row customer_since] >= 82800} {
             ::web::payments::fail 409 "Customer creation needs reconciliation."
@@ -27,7 +26,8 @@ oo::define ::web::payments::Service {
             -idempotency_key $id] id]
         dict set params customer [my Seal [list customer $id] $customer]
         dict set params tag [my Tag customer $customer]
-        my Sql {UPDATE wp_accounts SET customer=:customer,customer_tag=:tag WHERE tenant=:tenant AND id=:id AND customer IS NULL} $params
+        my Update wp_accounts {customer :customer customer_tag :tag} {id=:id AND customer IS NULL} \
+            [dict filter $params key customer tag id]
         return $customer
     }
 
@@ -51,9 +51,9 @@ oo::define ::web::payments::Service {
             if {$linked ne {} && [dict get $linked id] ne $id} {
                 ::web::payments::fail 409 "Customer is already linked to another user."
             }
-            set saved [my Sql {UPDATE wp_accounts SET customer=:encrypted,customer_tag=:tag WHERE tenant=:tenant
-                AND id=:id AND (customer IS NULL OR customer_tag=:tag) AND (customer_since=0 OR id=:owner)
-                RETURNING id} $params]
+            set saved [my Update wp_accounts {customer :encrypted customer_tag :tag} \
+                {id=:id AND (customer IS NULL OR customer_tag=:tag) AND (customer_since=0 OR id=:owner)} \
+                $params {id}]
             if {$saved eq {}} {::web::payments::fail 409 "Customer mapping changed or awaits reconciliation."}
         }
         return $customer
@@ -71,16 +71,16 @@ oo::define ::web::payments::Service {
         set params [dict create account $account reference $reference delta [expr {-$quantity}] \
             id [::web::payments::new_id credit] now [clock seconds]]
         ::tpersist::db_transaction $db {
-            set inserted [my Sql {INSERT INTO wp_ledger (id,tenant,account,reference,delta,created_at)
-                VALUES (:id,:tenant,:account,:reference,:delta,:now)
-                ON CONFLICT (tenant,reference) DO NOTHING RETURNING id} $params]
+            set inserted [my Insert wp_ledger {id :id account :account reference :reference delta :delta created_at :now} \
+                $params {tenant reference} {id}]
             if {$inserted eq {}} {
-                set old [lindex [my Sql {SELECT account,delta FROM wp_ledger WHERE tenant=:tenant AND reference=:reference} $params] 0]
+                set old [lindex [my Select wp_ledger {account,delta} {reference=:reference} \
+                    [dict filter $params key reference]] 0]
                 if {[dict get $old account] ne $account || [dict get $old delta] != -$quantity} {
                     ::web::payments::fail 409 "Usage ID already belongs to a different debit."
                 }
-            } elseif {[my Sql {UPDATE wp_accounts SET balance=balance+:delta WHERE tenant=:tenant
-                    AND id=:account AND balance+:delta>=0 RETURNING id} $params] eq {}} {
+            } elseif {[my Update wp_accounts {balance balance+:delta} {id=:account AND balance+:delta>=0} \
+                [dict filter $params key delta account] {id}] eq {}} {
                 ::web::payments::fail 409 "Insufficient credits."
             }
             set balance [my balance $uid]
