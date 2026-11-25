@@ -69,10 +69,15 @@ oo::define ::web::payments::Service {
         set context [list billing $owner $resource $tag]
         set params [dict create account $owner resource $resource external $tag id [::web::payments::new_id bill] \
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
-        my Sql {INSERT INTO wp_billing (id,tenant,account,resource,external_id,summary,created_at,seen_at)
-            VALUES (:id,:tenant,:account,:resource,:external,:summary,:created,:seen)
-            ON CONFLICT (tenant,resource,external_id) DO UPDATE SET summary=excluded.summary,seen_at=excluded.seen_at
-            WHERE wp_billing.account=excluded.account AND wp_billing.seen_at<=excluded.seen_at} $params
+        ::tpersist::db_transaction $db {
+            set saved [my Insert wp_billing {id :id account :account resource :resource external_id :external
+                summary :summary created_at :created seen_at :seen} $params {tenant resource external_id} id]
+            if {$saved eq {}} {
+                my Update wp_billing {summary :summary seen_at :seen} \
+                    {resource=:resource AND external_id=:external AND account=:account AND seen_at<=:seen} \
+                    [dict filter $params key summary seen resource external account]
+            }
+        }
         return $summary
     }
 
@@ -81,8 +86,8 @@ oo::define ::web::payments::Service {
         set owner [dict get $account id]
         set params [dict create account $owner resource $resource]
         set rows {}
-        foreach r [my Sql {SELECT summary,external_id FROM wp_billing WHERE tenant=:tenant AND account=:account
-            AND resource=:resource ORDER BY created_at DESC,id DESC LIMIT 10} $params] {
+        foreach r [my Select wp_billing {summary,external_id} {account=:account AND resource=:resource} \
+            $params {created_at DESC,id DESC} 10] {
             lappend rows [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
         }
         return [dict create rows $rows next "" cached 1]

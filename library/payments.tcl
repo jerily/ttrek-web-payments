@@ -76,6 +76,7 @@ oo::class create ::web::payments::Service {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true stripe_usage off_session
+            allowed_payment_methods {card google_pay apple_pay}
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
             dict set config checkout_fields custom
@@ -91,6 +92,11 @@ oo::class create ::web::payments::Service {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
+        set methods [dict get $config allowed_payment_methods]
+        if {"card" ni $methods} {error "allowed_payment_methods requires card for the card Payment Element"}
+        foreach method $methods {
+            if {$method ni {card google_pay apple_pay}} {error "unknown checkout payment method: $method"}
+        }
         if {[dict get $config stripe_usage] ni {off_session on_session}} {
             error "stripe_usage must be off_session or on_session"
         }
@@ -128,10 +134,40 @@ oo::class create ::web::payments::Service {
         if {[info exists ownedKeys]} {foreach handle $ownedKeys {::tink::unregister_keyset $handle}}
     }
 
-    # Bind the tenant with each parameterized SQL statement on the tpersist connection.
-    method Sql {statement {params {}}} {
+    # All billing reads and mutations are scoped to the tenant and Stripe mode.
+    method Scoped {statement predicate} {
+        set statement [::tpersist::db_where $statement [::tpersist::db_eq [::tpersist::db_col tenant] [::tpersist::db_value $tenant]]]
+        if {$predicate ne ""} {set statement [::tpersist::db_where $statement -expr $predicate]}
+        return $statement
+    }
+
+    method Select {table columns predicate {params {}} {sort {}} {limit {}}} {
+        set query [my Scoped [::tpersist::db_select $table -expr $columns] $predicate]
+        if {$sort ne ""} {set query [::tpersist::db_order_by $query -expr $sort]}
+        if {$limit ne ""} {set query [::tpersist::db_limit $query $limit]}
+        dict get [::tpersist::db_execute $db $query -params $params] rows
+    }
+
+    method Write {statement assignments params returning} {
+        set values {}
+        dict for {column expression} $assignments {
+            dict set values $column [::tpersist::db_expr $expression]
+        }
+        set statement [::tpersist::db_values $statement $values -expressions]
+        if {$returning ne ""} {set statement [::tpersist::db_returning $statement -expr $returning]}
+        dict get [::tpersist::db_execute $db $statement -params $params] rows
+    }
+
+    method Update {table assignments predicate params {returning {}}} {
+        my Write [my Scoped [::tpersist::db_update $table] $predicate] $assignments $params $returning
+    }
+
+    method Insert {table assignments params {conflict {}} {returning {}}} {
+        set statement [::tpersist::db_insert $table]
+        if {$conflict ne ""} {set statement [::tpersist::db_on_conflict $statement $conflict {}]}
+        dict set assignments tenant :tenant
         dict set params tenant $tenant
-        ::tpersist::_raw $db $statement $params
+        my Write $statement $assignments $params $returning
     }
 
     # Attach the package's routes to the host router.

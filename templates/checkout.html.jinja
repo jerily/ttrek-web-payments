@@ -14,6 +14,7 @@
   {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
   {% if credits and credits != "0" %}<p>{{ credits }} account credits</p>{% endif %}
   <form id="checkout" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
+        data-allowed-payment-methods="{{ allowed_payment_methods }}"
         data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">
     <input type="hidden" name="order" value="{{ id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">

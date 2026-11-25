@@ -40,6 +40,25 @@ foreach {profile settings expected} {default {} off_session override {stripe_usa
     } -cleanup stop -result $expected
 }
 
+test checkout-elements-methods {shop payments and saved cards use the Elements card allowlist} -setup start -body {
+    set result {}
+    foreach flow [list [$service order_checkout $uid 1299 usd] [$service checkout $uid]] {
+        set id [dict get $flow id]
+        $service submit $uid $id
+        lappend result [dict get [$stripe create_params $id] {allowed_payment_method_types[]}]
+        update_fixture_order $id [dict create remote [::tpersist::db_null]] -expressions
+        $service submit $uid $id
+    }
+    set result
+} -cleanup stop -result {card card}
+
+test checkout-legacy-methods {an already submitted unbound checkout retains its original parameters} -setup start -body {
+    set id [dict get [$service order_checkout $uid 1299 usd] id]
+    update_fixture_order $id [dict create sent_at [clock seconds]]
+    $service submit $uid $id
+    dict exists [$stripe create_params $id] {allowed_payment_method_types[]}
+} -cleanup stop -result 0
+
 test checkout-2 {changing the live price rejects the quote before creating an intent} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
     $stripe amount 1200
@@ -79,8 +98,8 @@ test ledger-1 {signed payment, duplicate delivery, distinct event for same payme
     set usage [::web::payments::new_id use]
     set a [::web::payments::spend_credits $service $uid 9 $usage]
     set b [::web::payments::spend_credits $service $uid 9 $usage]
-    list $invalid $a $b [llength [::tpersist::_raw $db {SELECT id FROM wp_events}]] \
-        [llength [::tpersist::_raw $db {SELECT id FROM wp_ledger}]]
+    list $invalid $a $b [llength [fixture_rows wp_events {id}]] \
+        [llength [fixture_rows wp_ledger {id}]]
 } -cleanup stop -result {{STRIPE WEBHOOK SIGNATURE} 91 91 2 2}
 
 test ledger-2 {wrong amount rolls back the receipt and credit grant} -setup start -body {
@@ -90,7 +109,7 @@ test ledger-2 {wrong amount rolls back the receipt and credit grant} -setup star
     dict set obj status succeeded
     dict set obj amount_received 1
     catch {$service webhook {*}[delivery $obj]} msg opts
-    list [dict get $opts -errorcode] [$service balance $uid] [llength [::tpersist::_raw $db {SELECT id FROM wp_events}]]
+    list [dict get $opts -errorcode] [$service balance $uid] [llength [fixture_rows wp_events {id}]]
 } -cleanup stop -result {{WEB PAYMENTS 409} 0 0}
 
 test reload-1 {bulk and targeted scheduling, overlapping workers and duplicate fulfillment} -setup start -body {
@@ -118,7 +137,7 @@ test reload-3 {uncertain Stripe response retries with the original intent and th
     lassign [opt_in] customer job
     $stripe behavior timeout
     set first [$service process]
-    ::tpersist::_raw $db {UPDATE wp_orders SET lease_until=0 WHERE id=:id} [dict create id $job]
+    update_fixture_order $job {lease_until 0}
     set next [$service process]
     set obj [$stripe get payment_intents [dict get [stored orders $job] remote]]
     $service webhook {*}[delivery $obj]
@@ -130,7 +149,7 @@ foreach {behavior state} {decline failed action action_required} {
         lassign [opt_in] customer job
         $stripe behavior $behavior
         set result [$service process]
-        set account [lindex [::tpersist::_raw $db {SELECT enabled,notice FROM wp_accounts}] 0]
+        set account [lindex [fixture_rows wp_accounts {enabled,notice}] 0]
         list [dict get $result $job] [dict get $account enabled] [expr {[dict get $account notice] ne ""}] \
             [$service balance $uid] [$service schedule_many]
     } -cleanup stop -result [list $state 0 1 0 {}]
@@ -139,9 +158,9 @@ foreach {behavior state} {decline failed action action_required} {
 test encryption-1 {customer/card references and cached card displays are encrypted and context bound} -setup start -body {
     lassign [opt_in] customer job
     set history [$service history $uid payment_methods]
-    set account [lindex [::tpersist::_raw $db {SELECT * FROM wp_accounts}] 0]
-    set consent [lindex [::tpersist::_raw $db {SELECT method FROM wp_consents}] 0]
-    set cache [lindex [::tpersist::_raw $db {SELECT summary,external_id FROM wp_billing}] 0]
+    set account [lindex [fixture_rows wp_accounts {*}] 0]
+    set consent [lindex [fixture_rows wp_consents {method}] 0]
+    set cache [lindex [fixture_rows wp_billing {summary,external_id}] 0]
     oo::objdefine $service export Unseal
     list [dict get $account customer] [dict get $consent method] [dict get [lindex [dict get $history rows] 0] label] \
         [string match {*4242*} $cache] [catch {$service Unseal {customer other_account} [dict get $account customer]}]
@@ -167,8 +186,7 @@ test reload-window {an ambiguous submission outside the retry window is held wit
     lassign [opt_in] customer job
     $stripe behavior timeout
     $service process
-    ::tpersist::_raw $db {UPDATE wp_orders SET lease_until=0,sent_at=:old WHERE id=:id} \
-        [dict create id $job old [expr {[clock seconds]-86400}]]
+    update_fixture_order $job [dict create lease_until 0 sent_at [expr {[clock seconds]-86400}]]
     set result [$service process]
     list [dict get $result $job] [$stripe count payment_intents create] [$service schedule -customer_id $customer]
 } -cleanup stop -result {review 1 {}}

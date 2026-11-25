@@ -30,6 +30,8 @@ oo::class create TestStripe {
     # Return a fixture object, including metadata used to sign webhook snapshots.
     method get {resource id} {dict get $objects $resource $id}
 
+    method create_params {key} {lindex [dict get $replay $key] 0}
+
     # Seed an existing customer that predates the application billing package.
     method existing {id} {dict set objects customers $id [dict create id $id livemode 0 metadata {}]}
 
@@ -172,7 +174,8 @@ proc stop {} {
 
 # Return one persisted fixture row selected by a package-generated identifier.
 proc stored {table id} {
-    lindex [::tpersist::_raw $::db "SELECT * FROM wp_$table WHERE id=:id" [dict create id $id]] 0
+    set query [::tpersist::db_where [::tpersist::db_select wp_$table] -expr {id=:id}]
+    lindex [dict get [::tpersist::db_execute $::db $query -params [dict create id $id]] rows] 0
 }
 
 # Enable automatic reload and return its saved customer and the first queued job.
@@ -186,4 +189,14 @@ proc opt_in {} {
     set terms [::web::payments::quote [dict get [$service catalog] credits-100]]
     $service preferences $uid 1 10 credits-100 pm_fixture [::web::payments::quote_tag $terms]
     return [list $customer [::web::payments::schedule_reload $service -user_id $uid]]
+}
+
+# Inspect persisted rows and simulate an interrupted order in the fixture database.
+proc fixture_rows {table columns} {
+    dict get [::tpersist::db_execute $::db [::tpersist::db_select $table -expr $columns]] rows
+}
+
+proc update_fixture_order {id values args} {
+    set query [::tpersist::db_values [::tpersist::db_update wp_orders] $values {*}$args]
+    ::tpersist::db_execute $::db [::tpersist::db_where $query -expr {id=:id}] -params [dict create id $id]
 }

@@ -82,6 +82,17 @@ foreach {setting config wallet} {default {} never allowed {disable_stripe_link f
     } -cleanup stop_http -result [lrepeat 3 $wallet]
 }
 
+foreach {profile config expected} {
+    default {} {card google_pay apple_pay}
+    custom {allowed_payment_methods {card apple_pay}} {card apple_pay}
+} {
+    test http-methods-$profile {checkout renders the mount's payment methods} -setup [list start_http $config] -body {
+        set body [dict get [browse GET /billing/checkout/credits-100] body]
+        regexp {data-allowed-payment-methods="([^"]+)"} $body -> methods
+        set methods
+    } -cleanup stop_http -result $expected
+}
+
 test http-webhook {malformed webhook has a bounded response without login or CSRF} -setup start_http -body {
     set result [$router dispatch {method POST path /billing/webhook headers {stripe-signature nope} body {}} {}]
     list [dict get $result statusCode] [dict get $result body]

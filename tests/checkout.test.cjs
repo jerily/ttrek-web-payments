@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "utf8");
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
-function browser(mode, profile, step = mode, linkWallet) {
+function browser(mode, profile, step = mode, linkWallet, allowedPaymentMethods) {
     const calls = [];
     const button = {disabled: true};
     const message = {};
@@ -17,7 +17,7 @@ function browser(mode, profile, step = mode, linkWallet) {
     const form = {
         id: "checkout",
         action: "https://billing.example/billing/submit",
-        dataset: {key: "pk_test_fixture", mode, linkWallet, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {key: "pk_test_fixture", mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: () => button,
         querySelectorAll: () => Object.entries(profile).map(([key, value]) => ({dataset: {billing: key}, value})),
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -68,6 +68,18 @@ for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["paymen
         assert.equal(params.payment_method_data.billing_details.address.country, "US");
         assert.equal(params.payment_method_data.billing_details.address.postal_code, "90210");
         assert.equal(params.return_url, "https://billing.example/billing/return");
+    });
+}
+
+for (const [methods, google, apple] of [
+    [undefined, "auto", "auto"], ["card", "never", "never"],
+    ["card google_pay", "auto", "never"], ["card apple_pay", "never", "auto"]
+]) {
+    test("checkout wallet visibility for " + (methods || "default methods"), () => {
+        const ctx = browser("payment", {}, "payment", undefined, methods);
+        const wallets = ctx.calls[1][2].wallets;
+        assert.equal(wallets.googlePay, google);
+        assert.equal(wallets.applePay, apple);
     });
 }
 
