@@ -18,7 +18,10 @@ function checkout(form, stripe) {
             fieldOptions[key] = "never";
         }
     }
-    const payment = elements.create("payment", {fields: {billingDetails: fieldOptions}});
+    const payment = elements.create("payment", {
+        fields: {billingDetails: fieldOptions},
+        wallets: {link: form.dataset.linkWallet === "auto" ? "auto" : "never"}
+    });
     payment.on("ready", () => {form.querySelector("button").disabled = false;});
     payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});
     payment.mount("#payment-element");
