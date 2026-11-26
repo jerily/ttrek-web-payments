@@ -1,12 +1,12 @@
 # Build a typed JSON object from display strings for the autoescaping renderer.
-proc ::web::payments::strings {row} {
+proc ::ttrek::web::payments::strings {row} {
     set fields {}
     dict for {key value} $row {dict set fields $key [list S $value]}
     return [list M $fields]
 }
 
 # Build checkout controls with browser autocomplete tokens and accessible labels.
-proc ::web::payments::controls {fields {defaults {}}} {
+proc ::ttrek::web::payments::controls {fields {defaults {}}} {
     set labels {name {Name on card} email Email phone Phone line1 {Street address} line2 {Apartment or suite}
         city City state {State or region} postal_code {ZIP or postal code} country {Country code (2 letters)}}
     set tokens {name cc-name email email phone tel line1 address-line1 line2 address-line2 city address-level2
@@ -21,13 +21,13 @@ proc ::web::payments::controls {fields {defaults {}}} {
 }
 
 # Compose the same named template set for a mounted service or artifact validation.
-proc ::web::payments::prepare_templates {{settings {}}} {
+proc ::ttrek::web::payments::prepare_templates {{settings {}}} {
     variable root
     set validate [dict getdef $settings validate_templates true]
     if {![string is boolean -strict $validate]} {error "validate_templates must be a boolean"}
     set available {}
     foreach name {page.html.jinja assets.html.jinja billing.html.jinja checkout.html.jinja} {
-        dict set available $name [::web::user::read_text [file join $root templates $name]]
+        dict set available $name [::ttrek::web::user::read_text [file join $root templates $name]]
     }
     set available [dict merge $available [dict getdef $settings templates {}]]
     set master [dict getdef $settings master_template {}]
@@ -39,20 +39,20 @@ proc ::web::payments::prepare_templates {{settings {}}} {
 }
 
 # Issue a same-site redirect after a billing mutation or Stripe return.
-proc ::web::payments::redirect {prefix} {
-    set r [::web::user::response 303 {}]
+proc ::ttrek::web::payments::redirect {prefix} {
+    set r [::ttrek::web::user::response 303 {}]
     dict set r headers location $prefix
     return $r
 }
 
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Render an authenticated payment page with this mount's layout and Stripe policy.
     method page {view fields uid} {
         set name ${view}.html.jinja
         set pagePrefix [lindex [dict get $fields prefix] 1]
         set assets [dict get $config assets_url]
         if {$assets eq {}} {set assets $pagePrefix/assets}
-        set grants [::web::user::permissions [dict get $users -store] $uid]
+        set grants [::ttrek::web::user::permissions [dict get $users -store] $uid]
         set context [dict merge [dict get $config properties] $fields [dict create \
             view [list S $view] brand [list S [dict get $config title]] assets [list S [string trimright $assets /]] \
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
@@ -63,7 +63,7 @@ oo::define ::web::payments::Service {
         } else {
             set html [::jinja2::render [dict get $templates $name] $json -templates $templates -path $name]
         }
-        set result [::web::user::response 200 $html]
+        set result [::ttrek::web::user::response 200 $html]
         dict set result headers content-security-policy [join {
             {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
             {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
@@ -76,7 +76,7 @@ oo::define ::web::payments::Service {
     # Render a reserved local checkout with just the public Stripe key and quote.
     method CheckoutPage {uid csrf flow} {
         set terms [dict get $flow terms]
-        set view [dict create title [list S [dict get $flow title]] controls [::web::payments::controls $checkoutFields] \
+        set view [dict create title [list S [dict get $flow title]] controls [::ttrek::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits setup_future_usage} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
@@ -86,7 +86,7 @@ oo::define ::web::payments::Service {
             if {![dict get $config use_stripe_customer_session]} {
                 set cards {}
                 dict for {id card} [my CheckoutCards $account] {
-                    lappend cards [::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
+                    lappend cards [::ttrek::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
                 }
                 dict set view saved_cards [list L $cards]
             } elseif {$customer ne ""} {
@@ -97,7 +97,7 @@ oo::define ::web::payments::Service {
             }
         }
         set display ""
-        if {[dict exists $terms amount]} {set display [::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
+        if {[dict exists $terms amount]} {set display [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
         set response [my page checkout $view $uid]
         dict set response headers cache-control {private, no-store}
@@ -109,7 +109,7 @@ oo::define ::web::payments::Service {
         set account [my Account $uid]
         set query {}
         if {[dict getdef $request queryString ""] ne ""} {
-            set query [::web::user::form [dict create headers {content-type application/x-www-form-urlencoded} \
+            set query [::ttrek::web::user::form [dict create headers {content-type application/x-www-form-urlencoded} \
                 body [dict get $request queryString]] 4096]
         }
         set offers {}
@@ -122,14 +122,14 @@ oo::define ::web::payments::Service {
             set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
         }
         foreach offer [dict values $catalog] {
-            set terms [::web::payments::quote $offer]
-            set label [::web::payments::money [dict get $offer amount] [dict get $offer currency]]
+            set terms [::ttrek::web::payments::quote $offer]
+            set label [::ttrek::web::payments::money [dict get $offer amount] [dict get $offer currency]]
             if {[dict get $offer interval] ne ""} {append label " every [dict get $offer count] [dict get $offer interval](s)"}
             set row [dict create key [dict get $offer key] name [dict get $offer name] price $label credits [dict get $offer credits]]
-            lappend offers [::web::payments::strings $row]
+            lappend offers [::ttrek::web::payments::strings $row]
             if {[dict get $offer credits]>0} {
-                dict set row tag [::web::payments::quote_tag $terms]
-                lappend packs [::web::payments::strings $row]
+                dict set row tag [::ttrek::web::payments::quote_tag $terms]
+                lappend packs [::ttrek::web::payments::strings $row]
             }
         }
         set sections {}
@@ -140,8 +140,8 @@ oo::define ::web::payments::Service {
             set data [my history $uid $resource $after]
             set rows {}
             foreach row [dict get $data rows] {
-                lappend rows [::web::payments::strings $row]
-                if {$resource eq "payment_methods" && [dict get $row type] eq "card"} {lappend cards [::web::payments::strings $row]}
+                lappend rows [::ttrek::web::payments::strings $row]
+                if {$resource eq "payment_methods" && [dict get $row type] eq "card"} {lappend cards [::ttrek::web::payments::strings $row]}
             }
             lappend sections [list M [dict create name [list S $name] resource [list S $resource] rows [list L $rows] \
                 next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
@@ -155,7 +155,7 @@ oo::define ::web::payments::Service {
             set agreement [lindex [my Select wp_consents {quote} {id=:id AND account=:account} \
                 [dict create id [dict get $account consent] account [dict get $account id]]] 0]
             set terms [dict get $agreement quote]
-            set cost [::web::payments::money [dict get $terms amount] [dict get $terms currency]]
+            set cost [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]
             set settings "Buy [dict get $terms credits] credits for $cost when the balance drops below [dict get $account minimum]."
         }
         set view [dict create title {S Billing} prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
@@ -173,24 +173,24 @@ oo::define ::web::payments::Service {
         if {$action eq "asset"} {
             set file [dict get $path file]
             set types {checkout.js application/javascript billing.css text/css}
-            if {![dict exists $types $file]} {::web::payments::fail 404 "Asset not found."}
-            return [::web::user::response 200 [::web::user::read_text [file join $::web::payments::root assets $file]] [dict get $types $file]]
+            if {![dict exists $types $file]} {::ttrek::web::payments::fail 404 "Asset not found."}
+            return [::ttrek::web::user::response 200 [::ttrek::web::user::read_text [file join $::ttrek::web::payments::root assets $file]] [dict get $types $file]]
         }
         if {$action eq "webhook"} {
             if {[dict exists $request rawBody]} {
                 set bytes [dict get $request rawBody]
             } elseif {[dict getdef $request isBase64Encoded 0]} {
-                if {[catch {binary decode base64 -strict [dict get $request body]} bytes]} {::web::payments::fail 400 "Invalid request body."}
+                if {[catch {binary decode base64 -strict [dict get $request body]} bytes]} {::ttrek::web::payments::fail 400 "Invalid request body."}
             } else {set bytes [encoding convertto utf-8 [dict getdef $request body ""]]}
-            my webhook $bytes [::web::user::header $request stripe-signature]
-            return [::web::user::response 200 OK text/plain]
+            my webhook $bytes [::ttrek::web::user::header $request stripe-signature]
+            return [::ttrek::web::user::response 200 OK text/plain]
         }
-        if {$action eq "return"} {return [::web::payments::redirect $prefix]}
-        set user [::web::user::current_user $users $request $context]
-        if {$user eq {}} {::web::payments::fail 401 "Sign in to access billing."}
+        if {$action eq "return"} {return [::ttrek::web::payments::redirect $prefix]}
+        set user [::ttrek::web::user::current_user $users $request $context]
+        if {$user eq {}} {::ttrek::web::payments::fail 401 "Sign in to access billing."}
         set uid [dict get $user id]
         if {[dict get $request method] eq "GET"} {
-            set csrf [::web::user::csrf $users issue $request $context {}]
+            set csrf [::ttrek::web::user::csrf $users issue $request $context {}]
             switch -- $action {
                 billing - billing_slash {return [my BillingPage $uid $csrf $request]}
                 checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]]]}
@@ -198,15 +198,15 @@ oo::define ::web::payments::Service {
                 setup {return [my CheckoutPage $uid $csrf [my checkout $uid]]}
             }
         }
-        set form [::web::user::form $request 8192]
-        if {![::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
-            ::web::payments::fail 403 "Invalid CSRF token."
+        set form [::ttrek::web::user::form $request 8192]
+        if {![::ttrek::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
+            ::ttrek::web::payments::fail 403 "Invalid CSRF token."
         }
-        ::web::user::validate_form $request $form [dict get $operations $action]
+        ::ttrek::web::user::validate_form $request $form [dict get $operations $action]
         switch -- $action {
             submit - recover {
                 if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
-                return [::web::user::response 200 [::tjson::typed_to_json [::web::payments::strings $step]] application/json]
+                return [::ttrek::web::user::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]
             }
             cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}
             preferences {
@@ -215,27 +215,27 @@ oo::define ::web::payments::Service {
                 } elseif {[dict getdef $form consent ""] eq "yes"} {
                     lassign [split [dict getdef $form pack ""] ~] key tag
                     my preferences $uid 1 [dict getdef $form minimum ""] $key [dict getdef $form method ""] $tag
-                } else {::web::payments::fail 400 "Consent is required for off-session reloads."}
+                } else {::ttrek::web::payments::fail 400 "Consent is required for off-session reloads."}
             }
-            default {::web::payments::fail 405 "Unsupported billing action."}
+            default {::ttrek::web::payments::fail 405 "Unsupported billing action."}
         }
-        ::web::payments::redirect $prefix
+        ::ttrek::web::payments::redirect $prefix
     }
 }
 
 # Convert known billing errors to bounded responses without exposing provider payloads or credentials.
-proc ::web::payments::dispatch {service action request context path} {
+proc ::ttrek::web::payments::dispatch {service action request context path} {
     try {
         $service handle $action $request $context $path
     } trap {WEB PAYMENTS} {message opts} {
-        ::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+        ::ttrek::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
     } trap {WEB USER} {message opts} {
-        ::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+        ::ttrek::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
     } trap {STRIPE WEBHOOK} {} {
-        ::web::user::response 400 "Invalid webhook delivery." text/plain
+        ::ttrek::web::user::response 400 "Invalid webhook delivery." text/plain
     } trap {STRIPE HTTP 404} {} {
-        ::web::user::response 404 "Billing item unavailable." text/plain
+        ::ttrek::web::user::response 404 "Billing item unavailable." text/plain
     } trap {STRIPE} {} {
-        ::web::user::response 502 "Stripe could not complete this request." text/plain
+        ::ttrek::web::user::response 502 "Stripe could not complete this request." text/plain
     }
 }

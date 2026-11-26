@@ -1,9 +1,9 @@
 {
   "format": "ttrek-web-api/1",
-  "package": "web-payments",
+  "package": "ttrek-web-payments",
   "summary": "Manage customer billing and credit reloads.",
   "mount": {
-    "command": "::web::payments::mount",
+    "command": "::ttrek::web::payments::mount",
     "prefix": {
       "option": "-prefix",
       "default": "/billing",
@@ -26,7 +26,7 @@
       ],
       "path": "",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -44,7 +44,7 @@
       ],
       "path": "/",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -62,7 +62,7 @@
       ],
       "path": "/checkout/:offer",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -77,7 +77,7 @@
       "summary": "Pay a previously reserved order at its frozen amount.",
       "methods": ["GET"],
       "path": "/orders/:id",
-      "handler": ["::web::payments::dispatch", {"bind": "config"}, "order"],
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "order"],
       "access": {"signedIn": true}
     },
     {
@@ -88,7 +88,7 @@
       ],
       "path": "/save-method",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -106,7 +106,7 @@
       ],
       "path": "/submit",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -127,7 +127,7 @@
       ],
       "path": "/cancel",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -148,7 +148,7 @@
       ],
       "path": "/auto-reload",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -169,7 +169,7 @@
       ],
       "path": "/webhook",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -184,7 +184,7 @@
       ],
       "path": "/assets/:file",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -199,7 +199,7 @@
       ],
       "path": "/reload/confirm",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },
@@ -217,7 +217,7 @@
       ],
       "path": "/return",
       "handler": [
-        "::web::payments::dispatch",
+        "::ttrek::web::payments::dispatch",
         {
           "bind": "config"
         },

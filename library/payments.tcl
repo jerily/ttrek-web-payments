@@ -4,36 +4,36 @@ package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require tpersist 0.1.8
-package require web-core 0.1
+package require ttrek-web-core 0.1
 package require topenapi 0.2
-package require web-user 1.0
+package require ttrek-web-user 1.0
 package require jinja2 0.2
-package require web-payments::manifest 0.1.6
+package require ttrek-web-payments::manifest 0.1.6
 
-namespace eval ::web::payments {
+namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
     variable field_names {name email phone line1 line2 city state postal_code country}
 }
 
 # Generate an application-owned identifier with a domain prefix and a KSUID.
-proc ::web::payments::new_id {prefix} {
+proc ::ttrek::web::payments::new_id {prefix} {
     if {![regexp {^[a-z][a-z0-9]*$} $prefix]} {error "invalid ID prefix"}
     return [format {%s_%s} $prefix [::ksuid::generate_ksuid]]
 }
 
 # Return an expected application error suitable for display to a customer.
-proc ::web::payments::fail {status message} {
+proc ::ttrek::web::payments::fail {status message} {
     return -code error -errorcode [list WEB PAYMENTS $status] $message
 }
 
 # Create the billing tables on a host-owned tpersist connection during deployment.
-proc ::web::payments::initdb {connection} {
+proc ::ttrek::web::payments::initdb {connection} {
     variable root
     ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true
 }
 
 # Validate a checkout profile and return the billing fields in display order.
-proc ::web::payments::checkout_fields {config} {
+proc ::ttrek::web::payments::checkout_fields {config} {
     variable field_names
     switch -- [dict get $config checkout_fields] {
         minimal {set fields {postal_code}}
@@ -49,7 +49,7 @@ proc ::web::payments::checkout_fields {config} {
 }
 
 # Resolve each key independently so a deployment can mix configuration and environment.
-proc ::web::payments::stripe_keys {publishable secret} {
+proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     if {$publishable eq "" && [info exists ::env(STRIPE_PUBLISHABLE_KEY)]} {set publishable $::env(STRIPE_PUBLISHABLE_KEY)}
     if {$secret eq "" && [info exists ::env(STRIPE_SECRET_KEY)]} {set secret $::env(STRIPE_SECRET_KEY)}
     if {![regexp {^pk_(live|test)_.+$} $publishable -> mode] ||
@@ -59,13 +59,13 @@ proc ::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-oo::class create ::web::payments::Service {
+oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
-        set operations [::web::user::read_operations [file join $::web::payments::root schemas operations.json] {}]
-        set options [::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
+        set operations [::ttrek::web::user::read_operations [file join $::ttrek::web::payments::root schemas operations.json] {}]
+        set options [::ttrek::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
         set store [dict get $options -store]
         set db [dict get $store -connection]
         set tableSchema [dict get $options -table_schema]
@@ -74,7 +74,7 @@ oo::class create ::web::payments::Service {
         set users [dict get $options -user]
         if {$users ne "" && [dict get $users -store -tenant] ne $tenant} {error "user and billing tenants must match"}
         set settings [dict get $options -config]
-        set config [::web::core::options {
+        set config [::ttrek::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
@@ -88,12 +88,12 @@ oo::class create ::web::payments::Service {
         if {[dict exists $settings custom_fields] && [dict get $config checkout_fields] ne "custom"} {
             error "use checkout_fields custom with custom_fields"
         }
-        set checkoutFields [::web::payments::checkout_fields $config]
+        set checkoutFields [::ttrek::web::payments::checkout_fields $config]
         set prefix [dict get $options -prefix]
         if {$prefix eq ""} {set prefix [dict get $config prefix]}
-        set prefix [::web::core::normalize_prefix $prefix false]
+        set prefix [::ttrek::web::core::normalize_prefix $prefix false]
         if {[dict get $config template_renderer] eq {}} {
-            set templates [::web::payments::prepare_templates $config]
+            set templates [::ttrek::web::payments::prepare_templates $config]
         }
         foreach option {auto_reload_enabled disable_stripe_link use_stripe_customer_session} {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
@@ -110,8 +110,8 @@ oo::class create ::web::payments::Service {
         foreach mode [dict get $config cancellation_modes] {
             if {$mode ni {immediate period_end}} {error "unknown cancellation mode: $mode"}
         }
-        set secrets [::web::core::options {stripe_secret_key {} stripe_webhook_secret {} aead_keyset {} mac_keyset {}} {*}[dict get $options -secret_config]]
-        set keys [::web::payments::stripe_keys [dict get $config stripe_publishable_key] [dict get $secrets stripe_secret_key]]
+        set secrets [::ttrek::web::core::options {stripe_secret_key {} stripe_webhook_secret {} aead_keyset {} mac_keyset {}} {*}[dict get $options -secret_config]]
+        set keys [::ttrek::web::payments::stripe_keys [dict get $config stripe_publishable_key] [dict get $secrets stripe_secret_key]]
         dict set config stripe_publishable_key [dict get $keys stripe_publishable_key]
         set secret [dict get $keys stripe_secret_key]
         set keyMode [dict get $keys mode]
@@ -125,12 +125,12 @@ oo::class create ::web::payments::Service {
                 lappend ownedKeys $handle
             } elseif {[dict exists $store -$key]} {
                 set handle [dict get $store -$key]
-            } else {error "supply ${key}_keyset in -secret_config or borrow the web-user store"}
+            } else {error "supply ${key}_keyset in -secret_config or borrow the ttrek-web-user store"}
             set $key $handle
         }
         set fileOffers {}
         if {[dict get $config catalog_file] ne ""} {
-            set fileOffers [my StoreCatalog [::web::payments::read_catalog [dict get $config catalog_file]]]
+            set fileOffers [my StoreCatalog [::ttrek::web::payments::read_catalog [dict get $config catalog_file]]]
         }
         set stripe [::stripe::subscriptions::Client new -api_key $secret]
     }
@@ -186,17 +186,17 @@ oo::class create ::web::payments::Service {
     method install {router} {
         if {$users eq ""} {error "-user is required for a web mount"}
         if {$webhookSecret eq ""} {error "stripe_webhook_secret is required for the billing web mount"}
-        ::web::core::install $router [::web::core::route_plan [::web::core::manifest web-payments] $prefix [self]]
+        ::ttrek::web::core::install $router [::ttrek::web::core::route_plan [::ttrek::web::core::manifest ttrek-web-payments] $prefix [self]]
     }
 }
 
 # Prepare a worker or an HTTP mount with isolated tenant state.
-proc ::web::payments::prepare_mount {args} {
-    ::web::payments::Service new {*}$args
+proc ::ttrek::web::payments::prepare_mount {args} {
+    ::ttrek::web::payments::Service new {*}$args
 }
 
 # Register the billing routes and return the worker-compatible service handle.
-proc ::web::payments::mount {router args} {
+proc ::ttrek::web::payments::mount {router args} {
     set service [prepare_mount {*}$args]
     try {$service install $router} on error {message opts} {
         $service destroy
@@ -205,10 +205,10 @@ proc ::web::payments::mount {router args} {
     return $service
 }
 
-namespace eval ::web::payments {
+namespace eval ::ttrek::web::payments {
     foreach module {crypto catalog accounts checkout reloads events billing http} {
         source [file join $root library $module.tcl]
     }
     unset module
 }
-package provide web-payments 0.1.6
+package provide ttrek-web-payments 0.1.6

@@ -4,18 +4,18 @@ set root [file dirname [file dirname [file normalize [info script]]]]
 set auto_path [linsert $auto_path 0 $root]
 # Register the checkout explicitly when the same version is also installed.
 apply {{dir} {source [file join $dir pkgIndex.tcl]}} $root
-package require web-payments
+package require ttrek-web-payments
 source [file join $root tests fixture.tcl]
 set keys [dict create stripe_secret_key sk_test_fixture stripe_webhook_secret whsec_fixture \
     aead_keyset [::tink::aead::create_keyset AES256_GCM] mac_keyset [::tink::mac::create_keyset HMAC_SHA256]]
 
 test catalog-1 {file and live catalog normalize to the same offers and legacy plans work} -setup start -body {
     set fromFile [$service catalog]
-    set live [::web::payments::prepare_mount -store [dict create -tenant shop -connection $db] \
+    set live [::ttrek::web::payments::prepare_mount -store [dict create -tenant shop -connection $db] \
         -config [dict replace $mountConfig catalog_file {}] -secret_config $keys]
     use_fixture $live [TestStripe new]
     try {
-        set plan [::web::payments::price_offer plans {id plan_old product prod_1 interval year currency eur amount 123} {id prod_1 name Annual}]
+        set plan [::ttrek::web::payments::price_offer plans {id plan_old product prod_1 interval year currency eur amount 123} {id prod_1 name Annual}]
         list [expr {$fromFile eq [$live catalog]}] [dict get $plan amount] [dict get $plan interval]
     } finally {$live destroy}
 } -cleanup stop -result {1 123 year}
@@ -27,7 +27,7 @@ test checkout-1 {GET creates local KSUIDs and duplicate Submit recovers the same
     set first [$service submit $uid $order]
     set second [$service submit $uid $order]
     set saved [$service submit $uid $setup]
-    set foreign [catch {$service submit [::web::payments::new_id user] $order} msg opts]
+    set foreign [catch {$service submit [::ttrek::web::payments::new_id user] $order} msg opts]
     list $before [regexp {^checkout_[A-Za-z0-9]{27}$} $order] [expr {$first eq $second}] \
         [$stripe count payment_intents create] [dict get $saved mode] [dict get $opts -errorcode]
 } -cleanup stop -result {{0 0} 1 1 1 setup {WEB PAYMENTS 404}}
@@ -114,7 +114,7 @@ test subscription-1 {first invoice confirmation, ownership and cancellation conf
 -setup {start {cancellation_modes {period_end immediate}}} -body {
     set step [$service submit $uid [dict get [$service checkout $uid monthly] id]]
     set id [string range [dict get $step client_secret] 7 end]
-    set other [::web::payments::new_id user]
+    set other [::ttrek::web::payments::new_id user]
     $service submit $other [dict get [$service checkout $other] id]
     catch {$service cancel $other $id immediate} msg opts
     set end [$service cancel $uid $id period_end]
@@ -139,9 +139,9 @@ test ledger-1 {signed payment, duplicate delivery, distinct event for same payme
     $service webhook $bytes $sig
     $service webhook $bytes $sig
     $service webhook {*}[delivery $obj evt_another]
-    set usage [::web::payments::new_id use]
-    set a [::web::payments::spend_credits $service $uid 9 $usage]
-    set b [::web::payments::spend_credits $service $uid 9 $usage]
+    set usage [::ttrek::web::payments::new_id use]
+    set a [::ttrek::web::payments::spend_credits $service $uid 9 $usage]
+    set b [::ttrek::web::payments::spend_credits $service $uid 9 $usage]
     list $invalid $a $b [llength [fixture_rows wp_events {id}]] \
         [llength [fixture_rows wp_ledger {id}]]
 } -cleanup stop -result {{STRIPE WEBHOOK SIGNATURE} 91 91 2 2}
@@ -158,12 +158,12 @@ test ledger-2 {wrong amount rolls back the receipt and credit grant} -setup star
 
 test reload-1 {bulk and targeted scheduling, overlapping workers and duplicate fulfillment} -setup start -body {
     lassign [opt_in] customer job
-    set other [::web::payments::schedule_reloads $service]
-    $stripe during [list ::web::payments::process_reloads $service -customer_id $customer]
-    set result [::web::payments::process_reloads $service -limit 5]
+    set other [::ttrek::web::payments::schedule_reloads $service]
+    $stripe during [list ::ttrek::web::payments::process_reloads $service -customer_id $customer]
+    set result [::ttrek::web::payments::process_reloads $service -limit 5]
     set obj [$stripe get payment_intents [dict get [stored orders $job] remote]]
     $service webhook {*}[delivery $obj]
-    set usage [::web::payments::new_id use]
+    set usage [::ttrek::web::payments::new_id use]
     $service spend $uid 91 $usage
     set next [$service schedule -customer_id $customer]
     list $other [dict get $result $job] [$stripe count payment_intents create] [$service balance $uid] \
@@ -211,18 +211,18 @@ test encryption-1 {customer/card references and cached card displays are encrypt
 } -cleanup stop -match regexp -result {^(?!.*(cus_test|pm_fixture)).*Visa •••• 4242.* 0 1$}
 
 test profiles-1 {minimal, full, custom profiles and invalid field names} -body {
-    list [::web::payments::checkout_fields {checkout_fields minimal}] \
-        [::web::payments::checkout_fields {checkout_fields full}] \
-        [::web::payments::checkout_fields {checkout_fields custom custom_fields {email country}}] \
-        [catch {::web::payments::checkout_fields {checkout_fields custom custom_fields card_number}}]
+    list [::ttrek::web::payments::checkout_fields {checkout_fields minimal}] \
+        [::ttrek::web::payments::checkout_fields {checkout_fields full}] \
+        [::ttrek::web::payments::checkout_fields {checkout_fields custom custom_fields {email country}}] \
+        [catch {::ttrek::web::payments::checkout_fields {checkout_fields custom custom_fields card_number}}]
 } -result {postal_code {name line1 line2 city state postal_code country} {email country} 1}
 
 test existing-customer {link an existing Stripe customer once without issuing a second customer} -setup start -body {
     $stripe existing cus_existing
-    ::web::payments::link_customer $service $uid cus_existing
+    ::ttrek::web::payments::link_customer $service $uid cus_existing
     set step [$service submit $uid [dict get [$service checkout $uid] id]]
     set intent [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
-    catch {::web::payments::link_customer $service [::web::payments::new_id user] cus_existing} msg opts
+    catch {::ttrek::web::payments::link_customer $service [::ttrek::web::payments::new_id user] cus_existing} msg opts
     list [dict get $intent customer] [$stripe count customers create] [dict get $opts -errorcode]
 } -cleanup stop -result {cus_existing 0 {WEB PAYMENTS 409}}
 
@@ -240,7 +240,7 @@ test reload-two-workers {two tpersist connections cannot charge the same low-bal
     close $temp
     start {} $databasePath
     set otherDb [::tpersist::db_connect -database $databasePath -autobegin 0]
-    set other [::web::payments::prepare_mount -store [dict create -tenant shop -connection $otherDb] \
+    set other [::ttrek::web::payments::prepare_mount -store [dict create -tenant shop -connection $otherDb] \
         -config $mountConfig -secret_config $keys]
     set otherStripe [TestStripe new]
     use_fixture $other $otherStripe

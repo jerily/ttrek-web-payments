@@ -390,7 +390,7 @@
       ]
     },
     "twebserver": {
-      "version": "1.47.59",
+      "version": "1.47.60",
       "iuse": [
 
       ],
@@ -492,7 +492,7 @@
         "TCL"
       ]
     },
-    "web-core": {
+    "ttrek-web-core": {
       "version": "0.1.0",
       "iuse": [
 
@@ -696,8 +696,8 @@
         "TCL"
       ]
     },
-    "web-user": {
-      "version": "1.0.0",
+    "ttrek-web-user": {
+      "version": "1.1.2",
       "iuse": [
 
       ],
@@ -705,7 +705,7 @@
 
       ],
       "requires": {
-        "web-core": "^0.1.0",
+        "ttrek-web-core": "^0.1.0",
         "tcl": ">=9.1.0,<10.0.0",
         "tpersist": "^0.1.8",
         "tpathexp": "^1.2.0",
@@ -716,7 +716,7 @@
         "tqrcodegen": "^1.1.1",
         "ksuid-tcl": "^1.0.5",
         "bcrypt-tcl": "2.0.1",
-        "twebserver": "^1.47.56",
+        "twebserver": "^1.47.60",
         "tsession": "^2.0.2",
         "topenapi": "^0.2.0",
         "pure-tcl-aws-ses": "^1.0.0",
@@ -741,7 +741,7 @@
     "tpersist": "^0.1.8",
     "tpersist-sqlite": "^0.1.8",
     "tsession-sqlite": "^1.0.2",
-    "web-core": "^0.1.0",
-    "web-user": "^1.0.0"
+    "ttrek-web-core": "^0.1.0",
+    "ttrek-web-user": "^1.1.2"
   }
 }

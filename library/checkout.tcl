@@ -1,4 +1,4 @@
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Persist a local checkout quote without creating a Stripe intent or subscription.
     method checkout {uid {offerKey {}}} {
         set kind setup
@@ -6,7 +6,7 @@ oo::define ::web::payments::Service {
         set title "Save a payment method"
         if {$offerKey ne ""} {
             set offer [my Offer $offerKey]
-            set terms [::web::payments::quote $offer]
+            set terms [::ttrek::web::payments::quote $offer]
             set kind [expr {[dict get $terms interval] eq "" ? "payment" : "subscription"}]
             set title [dict get $offer name]
         }
@@ -26,7 +26,7 @@ oo::define ::web::payments::Service {
             dict set terms setup_future_usage off_session
         }
         set account [my Account $uid]
-        set id [::web::payments::new_id checkout]
+        set id [::ttrek::web::payments::new_id checkout]
         my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms status 'ready' created_at :now} \
             [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
         return [my CheckoutDetails $id $kind $title $terms]
@@ -43,8 +43,8 @@ oo::define ::web::payments::Service {
         set account [my Account $uid]
         set row [lindex [my Select wp_orders {quote, status} {account=:account AND id=:id AND kind='payment' AND offer=''} \
             [dict create account [dict get $account id] id $id]] 0]
-        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
-        if {[dict get $row status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+        if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
+        if {[dict get $row status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
         return [my CheckoutDetails $id payment "Order payment" [dict get $row quote]]
     }
 
@@ -68,30 +68,30 @@ oo::define ::web::payments::Service {
             set secret [dict getdef $object latest_invoice confirmation_secret client_secret ""]
             if {[dict get $object status] in {active trialing} || $secret eq ""} {
                 if {[dict get $object status] ni {active trialing}} {
-                    ::web::payments::fail 409 "Subscription has no pending confirmation. Review billing."
+                    ::ttrek::web::payments::fail 409 "Subscription has no pending confirmation. Review billing."
                 }
                 return [dict create mode complete]
             }
             return [dict create mode payment client_secret $secret]
         }
         if {[dict get $object status] in {succeeded processing requires_capture}} {return [dict create mode complete]}
-        if {[dict get $object status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+        if {[dict get $object status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
         return [dict create mode $kind client_secret [dict get $object client_secret]]
     }
 
     method SelectedCard {account kind billingId} {
         if {$billingId eq ""} {return ""}
         if {$kind eq "setup" || [dict get $config use_stripe_customer_session]} {
-            ::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
+            ::ttrek::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
         }
         set cards [my CheckoutCards $account $billingId]
-        if {![dict exists $cards $billingId]} {::web::payments::fail 404 "Saved card unavailable."}
+        if {![dict exists $cards $billingId]} {::ttrek::web::payments::fail 404 "Saved card unavailable."}
         set method [dict get $cards $billingId id]
         set customer [dict get $account customer]
         set card [$stripe customers retrieve_payment_method $customer $method]
         if {[dict get $card id] ne $method || [dict getdef $card customer ""] ne $customer ||
             [dict get $card type] ne "card" || [dict getdef $card allow_redisplay ""] ne "always"} {
-            ::web::payments::fail 409 "Saved card unavailable. Choose another payment method."
+            ::ttrek::web::payments::fail 409 "Saved card unavailable. Choose another payment method."
         }
         return $method
     }
@@ -103,7 +103,7 @@ oo::define ::web::payments::Service {
         set row [lindex [my Select wp_orders {*} \
             {id=:id AND account=:account AND kind IN ('payment','setup','subscription')} \
             [dict filter $params key id account]] 0]
-        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         set kind [dict get $row kind]
         set resource [dict get {payment payment_intents setup setup_intents subscription subscriptions} $kind]
         set terms [dict get $row quote]
@@ -113,7 +113,7 @@ oo::define ::web::payments::Service {
         }
         set remote [dict getdef $row remote ""]
         if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
-        if {[dict get $row status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+        if {[dict get $row status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
         set selected [my SelectedCard $account $kind $billingId]
         if {$remote ne ""} {
             set step [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
@@ -121,7 +121,7 @@ oo::define ::web::payments::Service {
             return $step
         }
         if {[clock seconds] - [dict get $row created_at] >= 82800} {
-            ::web::payments::fail 409 "Checkout expired. Review billing before starting another."
+            ::ttrek::web::payments::fail 409 "Checkout expired. Review billing before starting another."
         }
         if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {
             my CheckQuote [dict get $row offer] [dict remove $terms setup_future_usage]
@@ -135,11 +135,11 @@ oo::define ::web::payments::Service {
             my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0 AND status='ready'} \
                 [dict filter $params key now quote id]
             set claimed [lindex [my Select wp_orders {quote, status} {id=:id} [dict filter $params key id]] 0]
-            if {[dict get $claimed status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+            if {[dict get $claimed status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
             set terms [dict get $claimed quote]
         }
         if {[dict getdef $terms saved_card ""] ne $billingId} {
-            ::web::payments::fail 409 "Retry the original payment method to finish the pending submission."
+            ::ttrek::web::payments::fail 409 "Retry the original payment method to finish the pending submission."
         }
         set fields [list customer $customer {metadata[web_payments_order]} $order]
         foreach type [dict getdef $terms allowed_payment_method_types {}] {
@@ -175,7 +175,7 @@ oo::define ::web::payments::Service {
             return canceled
         }
         set row [lindex [my Select wp_orders {id} $owned $params] 0]
-        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         # A submission may already have reached the provider before its ID was saved.
         set status [my payment_status $uid $order true]
         if {$status eq "unbound"} {return processing}
@@ -187,7 +187,7 @@ oo::define ::web::payments::Service {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id]]
         set row [lindex [my Select wp_orders {*} {account=:account AND id=:id AND kind='payment'} $params] 0]
-        if {$row eq {}} {::web::payments::fail 404 "Payment not found."}
+        if {$row eq {}} {::ttrek::web::payments::fail 404 "Payment not found."}
         if {[dict get $row status] eq "paid"} {return succeeded}
         if {[dict get $row status] eq "canceled"} {return canceled}
         set remote [dict getdef $row remote ""]
@@ -197,7 +197,7 @@ oo::define ::web::payments::Service {
         if {[dict get $intent id] ne $remote || [dict get $intent customer] ne [dict get $account customer] ||
             [dict get $intent livemode] != $live || [dict getdef $intent metadata web_payments_order ""] ne $order ||
             [dict get $intent amount] != [dict get $terms amount] || [dict get $intent currency] ne [dict get $terms currency]} {
-            ::web::payments::fail 409 "Stripe payment does not match this checkout."
+            ::ttrek::web::payments::fail 409 "Stripe payment does not match this checkout."
         }
         if {$cancel && [dict get $intent status] in {requires_payment_method requires_confirmation requires_action requires_capture}} {
             try {
@@ -217,12 +217,12 @@ oo::define ::web::payments::Service {
 
     # Apply only an enabled cancellation mode to a subscription owned by this customer.
     method cancel {uid subscription mode} {
-        if {$mode ni [dict get $config cancellation_modes]} {::web::payments::fail 403 "Cancellation mode unavailable."}
+        if {$mode ni [dict get $config cancellation_modes]} {::ttrek::web::payments::fail 403 "Cancellation mode unavailable."}
         set account [my Account $uid]
         set customer [dict getdef $account customer ""]
-        if {$customer eq ""} {::web::payments::fail 404 "Subscription not found."}
+        if {$customer eq ""} {::ttrek::web::payments::fail 404 "Subscription not found."}
         set item [$stripe subscriptions retrieve $subscription]
-        if {[dict get $item customer] ne $customer} {::web::payments::fail 404 "Subscription not found."}
+        if {[dict get $item customer] ne $customer} {::ttrek::web::payments::fail 404 "Subscription not found."}
         if {[dict get $item status] ne "canceled"} {
             if {$mode eq "immediate"} {
                 set item [$stripe subscriptions cancel $subscription]

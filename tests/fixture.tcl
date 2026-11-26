@@ -144,7 +144,7 @@ proc delivery {object {eventId evt_test} {eventType payment_intent.succeeded}} {
     set data {}
     foreach k {id object customer currency status} {dict set data $k [list S [dict get $object $k]]}
     foreach k {amount amount_received} {dict set data $k [list N [dict get $object $k]]}
-    dict set data metadata [::web::payments::strings [dict get $object metadata]]
+    dict set data metadata [::ttrek::web::payments::strings [dict get $object metadata]]
     return [signed_delivery $data $eventId $eventType]
 }
 
@@ -161,11 +161,11 @@ proc signed_delivery {data eventId eventType} {
 proc start {{overrides {}} {database :memory:}} {
     global db service stripe keys uid mountConfig
     set db [::tpersist::db_connect -database $database -autobegin 0]
-    ::web::payments::initdb $db
-    set uid [::web::payments::new_id user]
+    ::ttrek::web::payments::initdb $db
+    set uid [::ttrek::web::payments::new_id user]
     set mountConfig [dict merge [dict create stripe_publishable_key pk_test_fixture \
         catalog_file [file join $::root examples catalog.json] auto_reload_enabled true] $overrides]
-    set service [::web::payments::prepare_mount -store [dict create -connection $db -tenant shop] \
+    set service [::ttrek::web::payments::prepare_mount -store [dict create -connection $db -tenant shop] \
         -config $mountConfig -secret_config $keys]
     set stripe [TestStripe new]
     use_fixture $service $stripe
@@ -191,9 +191,9 @@ proc opt_in {} {
     set setup [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
     set customer [dict get $setup customer]
     $stripe card $customer pm_fixture
-    set terms [::web::payments::quote [dict get [$service catalog] credits-100]]
-    $service preferences $uid 1 10 credits-100 pm_fixture [::web::payments::quote_tag $terms]
-    return [list $customer [::web::payments::schedule_reload $service -user_id $uid]]
+    set terms [::ttrek::web::payments::quote [dict get [$service catalog] credits-100]]
+    $service preferences $uid 1 10 credits-100 pm_fixture [::ttrek::web::payments::quote_tag $terms]
+    return [list $customer [::ttrek::web::payments::schedule_reload $service -user_id $uid]]
 }
 
 # Inspect persisted rows and simulate an interrupted order in the fixture database.

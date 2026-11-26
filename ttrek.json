@@ -1,8 +1,7 @@
 {
-  "name": "web-payments",
+  "name": "ttrek-web-payments",
   "version": "0.1.6",
   "description": "Mount Stripe billing, credit purchases and automatic reloads.",
-  "url": "https://github.com/jerily/web-payments",
   "languages": [
     "TCL"
   ],
@@ -11,8 +10,8 @@
     "stripe-sdk-tcl-core": "^0.1.3",
     "stripe-sdk-tcl-subscriptions": "^0.1.0",
     "ksuid-tcl": "^1.0.5",
-    "web-core": "^0.1.0",
-    "web-user": "^1.0.0",
+    "ttrek-web-core": "^0.1.0",
+    "ttrek-web-user": "^1.1.2",
     "tpersist": "^0.1.8",
     "tjson": "^1.0.30",
     "topenapi": "^0.2.0",
@@ -23,16 +22,9 @@
     "tpersist-sqlite": "^0.1.8",
     "tsession-sqlite": "^1.0.2"
   },
-  "scripts": {
-
-  },
+  "scripts": {},
   "build": {
     "default": [
-      {
-        "cmd": "git",
-        "url": "https://github.com/jerily/web-payments.git",
-        "branch": "main"
-      },
       {
         "cmd": "cd",
         "dirname": "$SOURCE_DIR"
