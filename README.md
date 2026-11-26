@@ -110,3 +110,5 @@ make test
 ```
 
 The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.
+
+See the [safe interpreter payments command reference](docs/ttrek-web-payments.md) for generated app handlers.
