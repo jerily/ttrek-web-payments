@@ -59,6 +59,50 @@ test checkout-legacy-methods {an already submitted unbound checkout retains its 
     dict exists [$stripe create_params $id] {allowed_payment_method_types[]}
 } -cleanup stop -result 0
 
+test checkout-close-unused {closing an unused order is buyer-scoped, permanent and repeatable} -setup start -body {
+    set order [dict get [$service order_checkout $uid 500 usd] id]
+    catch {$service close_checkout other $order} msg foreign
+    set closed [$service close_checkout $uid $order]
+    catch {$service submit $uid $order} msg blocked
+    list [dict get $foreign -errorcode] $closed [$service close_checkout $uid $order] \
+        [$service payment_status $uid $order] [dict get $blocked -errorcode] [$stripe count payment_intents create]
+} -cleanup stop -result {{WEB PAYMENTS 404} canceled canceled canceled {WEB PAYMENTS 409} 0}
+
+test checkout-close-inflight {keep an uncertain submission pending until its actual provider state is known} -setup start -body {
+    set order [dict get [$service order_checkout $uid 500 usd] id]
+    $service submit $uid $order
+    set remote [dict get [stored orders $order] remote]
+    update_fixture_order $order [dict create remote [::tpersist::db_null]] -expressions
+    set pending [$service close_checkout $uid $order]
+    $service submit $uid $order
+    set closed [$service close_checkout $uid $order]
+    list $pending $closed [$service close_checkout $uid $order] [$stripe count payment_intents cancel] \
+        [expr {$remote eq [dict get [stored orders $order] remote]}]
+} -cleanup stop -result {processing canceled canceled 1 1}
+
+test checkout-close-paid {success arriving before a cancellation fulfills the original payment} -setup start -body {
+    set order [dict get [$service order_checkout $uid 500 usd] id]
+    $service submit $uid $order
+    set intent [$stripe get payment_intents [dict get [stored orders $order] remote]]
+    dict set intent status succeeded
+    $service webhook {*}[delivery $intent]
+    list [$service close_checkout $uid $order] [$service close_checkout $uid $order] [$stripe count payment_intents cancel]
+} -cleanup stop -result {succeeded succeeded 0}
+
+test checkout-close-race {reconcile a successful confirmation racing the cancellation request} -setup start -body {
+    set order [dict get [$service order_checkout $uid 500 usd] id]
+    $service submit $uid $order
+    oo::objdefine $stripe method payment_intents {action id args} {
+        if {$action eq "cancel"} {
+            my variable objects
+            dict set objects payment_intents $id status succeeded
+            return -code error -errorcode {STRIPE HTTP 400 req_test} "Intent already succeeded"
+        }
+        my unknown payment_intents $action $id {*}$args
+    }
+    list [$service close_checkout $uid $order] [dict get [stored orders $order] status]
+} -cleanup stop -result {succeeded paid}
+
 test checkout-2 {changing the live price rejects the quote before creating an intent} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
     $stripe amount 1200

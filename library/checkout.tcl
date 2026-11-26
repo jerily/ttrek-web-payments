@@ -40,9 +40,10 @@ oo::define ::web::payments::Service {
 
     method ReservedOrder {uid id} {
         set account [my Account $uid]
-        set row [lindex [my Select wp_orders {quote} {account=:account AND id=:id AND kind='payment' AND offer=''} \
+        set row [lindex [my Select wp_orders {quote, status} {account=:account AND id=:id AND kind='payment' AND offer=''} \
             [dict create account [dict get $account id] id $id]] 0]
         if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        if {[dict get $row status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
         return [my CheckoutDetails $id payment "Order payment" [dict get $row quote]]
     }
 
@@ -111,6 +112,7 @@ oo::define ::web::payments::Service {
         }
         set remote [dict getdef $row remote ""]
         if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
+        if {[dict get $row status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
         set selected [my SelectedCard $account $kind $billingId]
         if {$remote ne ""} {
             set step [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
@@ -129,10 +131,11 @@ oo::define ::web::payments::Service {
             if {$kind in {payment setup}} {dict set terms allowed_payment_method_types {card}}
             dict set terms saved_card $billingId
             dict set params quote $terms
-            my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0} \
+            my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0 AND status='ready'} \
                 [dict filter $params key now quote id]
-            set terms [dict get [lindex [my Select wp_orders {quote} {id=:id} \
-                [dict filter $params key id]] 0] quote]
+            set claimed [lindex [my Select wp_orders {quote, status} {id=:id} [dict filter $params key id]] 0]
+            if {[dict get $claimed status] eq "canceled"} {::web::payments::fail 409 "This checkout was canceled."}
+            set terms [dict get $claimed quote]
         }
         if {[dict getdef $terms saved_card ""] ne $billingId} {
             ::web::payments::fail 409 "Retry the original payment method to finish the pending submission."
@@ -162,6 +165,22 @@ oo::define ::web::payments::Service {
         return $step
     }
 
+    # Close an unused order locally or reconcile its existing payment intent.
+    method close_checkout {uid order} {
+        set account [my Account $uid]
+        set params [dict create id $order account [dict get $account id]]
+        set owned {id=:id AND account=:account AND kind='payment' AND offer=''}
+        if {[my Update wp_orders {status 'canceled'} "$owned AND status='ready' AND sent_at=0 AND remote IS NULL" $params id] ne {}} {
+            return canceled
+        }
+        set row [lindex [my Select wp_orders {id} $owned $params] 0]
+        if {$row eq {}} {::web::payments::fail 404 "Checkout not found."}
+        # A submission may already have reached the provider before its ID was saved.
+        set status [my payment_status $uid $order true]
+        if {$status eq "unbound"} {return processing}
+        return $status
+    }
+
     # Read an owned one-time intent directly from Stripe, optionally canceling an unpaid intent.
     method payment_status {uid order {cancel false}} {
         set account [my Account $uid]
@@ -169,6 +188,7 @@ oo::define ::web::payments::Service {
         set row [lindex [my Select wp_orders {*} {account=:account AND id=:id AND kind='payment'} $params] 0]
         if {$row eq {}} {::web::payments::fail 404 "Payment not found."}
         if {[dict get $row status] eq "paid"} {return succeeded}
+        if {[dict get $row status] eq "canceled"} {return canceled}
         set remote [dict getdef $row remote ""]
         if {$remote eq ""} {return unbound}
         set intent [$stripe payment_intents retrieve $remote]
@@ -179,7 +199,14 @@ oo::define ::web::payments::Service {
             ::web::payments::fail 409 "Stripe payment does not match this checkout."
         }
         if {$cancel && [dict get $intent status] in {requires_payment_method requires_confirmation requires_action requires_capture}} {
-            set intent [$stripe payment_intents cancel $remote -idempotency_key cancel_$order]
+            try {
+                set intent [$stripe payment_intents cancel $remote -idempotency_key cancel_$order]
+            } trap {STRIPE HTTP 400} {message options} {
+                # Confirmation can win between retrieval and cancellation.
+                set status [my payment_status $uid $order]
+                if {$status in {succeeded canceled processing}} {return $status}
+                return -options $options $message
+            }
         }
         if {[dict get $intent status] eq "succeeded"} {
             ::tpersist::db_transaction $db {my Credit $row $intent}
