@@ -8,7 +8,7 @@ package require web-core 0.1
 package require topenapi 0.2
 package require web-user 1.0
 package require jinja2 0.2
-package require web-payments::manifest 0.1.4
+package require web-payments::manifest 0.1.5
 
 namespace eval ::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -211,4 +211,4 @@ namespace eval ::web::payments {
     }
     unset module
 }
-package provide web-payments 0.1.4
+package provide web-payments 0.1.5

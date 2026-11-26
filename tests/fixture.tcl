@@ -72,7 +72,7 @@ oo::class create TestStripe {
             return [dict get $objects payment_methods [lindex $ids 1]]
         }
         if {$action eq "retrieve"} {return [dict get $objects $resource $id]}
-        if {$resource eq "subscriptions" && $action in {update cancel}} {
+        if {($resource eq "subscriptions" && $action in {update cancel}) || ($resource eq "payment_intents" && $action eq "cancel")} {
             if {$action eq "update"} {dict set objects $resource $id cancel_at_period_end 1} \
             else {dict set objects $resource $id status canceled}
             return [dict get $objects $resource $id]
@@ -89,6 +89,7 @@ oo::class create TestStripe {
         set object [dict create id $id customer [dict getdef $params customer ""] created [clock seconds]]
         switch -- $resource {
             payment_intents {
+                dict set object livemode 0
                 dict set object object payment_intent
                 dict set object amount [dict get $params amount]
                 dict set object amount_received [dict get $params amount]
