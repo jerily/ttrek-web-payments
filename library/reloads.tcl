@@ -1,29 +1,29 @@
 # Identify the exact terms displayed alongside an automatic reload offer.
-proc ::web::payments::quote_tag {terms} {
+proc ::ttrek::web::payments::quote_tag {terms} {
     ::thashlib::sha256 -hex [encoding convertto utf-8 $terms]
 }
 
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Record new off-session consent or revoke an existing agreement.
     method preferences {uid enabled {minimum {}} {key {}} {method {}} {tag {}}} {
-        if {![string is boolean -strict $enabled]} {::web::payments::fail 400 "Invalid reload setting."}
+        if {![string is boolean -strict $enabled]} {::ttrek::web::payments::fail 400 "Invalid reload setting."}
         set account [my Account $uid]
         set params [dict create account [dict get $account id] now [clock seconds]]
         if {$enabled} {
-            if {![dict get $config auto_reload_enabled]} {::web::payments::fail 403 "Automatic reloads are disabled."}
-            if {![regexp {^[1-9][0-9]{0,8}$} $minimum]} {::web::payments::fail 400 "Choose a positive credit threshold."}
+            if {![dict get $config auto_reload_enabled]} {::ttrek::web::payments::fail 403 "Automatic reloads are disabled."}
+            if {![regexp {^[1-9][0-9]{0,8}$} $minimum]} {::ttrek::web::payments::fail 400 "Choose a positive credit threshold."}
             set offer [my Offer $key]
-            set terms [::web::payments::quote $offer]
+            set terms [::ttrek::web::payments::quote $offer]
             if {[dict get $terms interval] ne "" || ![dict get $terms credits] ||
-                [::web::payments::quote_tag $terms] ne $tag} {::web::payments::fail 409 "Review the current credit pack."}
+                [::ttrek::web::payments::quote_tag $terms] ne $tag} {::ttrek::web::payments::fail 409 "Review the current credit pack."}
             my CheckQuote $key $terms
             set customer [dict getdef $account customer ""]
-            if {$customer eq ""} {::web::payments::fail 400 "Save a payment method first."}
+            if {$customer eq ""} {::ttrek::web::payments::fail 400 "Save a payment method first."}
             set pm [$stripe customers retrieve_payment_method $customer $method]
             if {[dict get $pm customer] ne $customer || [dict get $pm type] ne "card"} {
-                ::web::payments::fail 400 "Select a saved card for this customer."
+                ::ttrek::web::payments::fail 400 "Select a saved card for this customer."
             }
-            set params [dict merge $params [dict create id [::web::payments::new_id consent] terms $terms \
+            set params [dict merge $params [dict create id [::ttrek::web::payments::new_id consent] terms $terms \
                 minimum $minimum key $key]]
             dict set params method [my Seal [list reload-method [dict get $account id] [dict get $params id]] $method]
         }
@@ -55,7 +55,7 @@ oo::define ::web::payments::Service {
         if {![dict get $config auto_reload_enabled]} {return {}}
         set account [my Target {*}$args]
         if {$account eq {}} {return {}}
-        set params [dict create account [dict get $account id] job [::web::payments::new_id reload] now [clock seconds]]
+        set params [dict create account [dict get $account id] job [::ttrek::web::payments::new_id reload] now [clock seconds]]
         ::tpersist::db_transaction $db {
             set rows [my Update wp_accounts {reload_id :job} \
                 {id=:account AND enabled=1 AND armed=1 AND reload_id='' AND balance<minimum} \
@@ -72,7 +72,7 @@ oo::define ::web::payments::Service {
 
     # Scan a bounded batch without scheduling two reloads for one low-balance episode.
     method schedule_many {{limit 100}} {
-        ::web::payments::batch_limit $limit
+        ::ttrek::web::payments::batch_limit $limit
         if {![dict get $config auto_reload_enabled]} {return {}}
         set jobs {}
         foreach row [my Select wp_accounts {uid} \
@@ -130,7 +130,7 @@ oo::define ::web::payments::Service {
     # Process one leased job with the same idempotency key after an uncertain response.
     method ProcessOne {job} {
         set now [clock seconds]
-        set claim [::web::payments::new_id claim]
+        set claim [::ttrek::web::payments::new_id claim]
         set params [dict create id $job claim $claim now $now expiry [expr {$now+120}]]
         set row [lindex [my Update wp_orders {status 'working' claim :claim lease_until :expiry} \
             {id=:id AND kind='reload' AND status IN ('queued','working') AND lease_until<=:now} \
@@ -181,9 +181,9 @@ oo::define ::web::payments::Service {
 
     # Run due jobs either in a bounded batch or for a single account.
     method process {args} {
-        set options [::web::core::options {-limit 100 -user_id {} -customer_id {}} {*}$args]
+        set options [::ttrek::web::core::options {-limit 100 -user_id {} -customer_id {}} {*}$args]
         set limit [dict get $options -limit]
-        ::web::payments::batch_limit $limit
+        ::ttrek::web::payments::batch_limit $limit
         set filter ""
         set params [dict create now [clock seconds]]
         foreach key {-user_id -customer_id} {
@@ -212,15 +212,15 @@ oo::define ::web::payments::Service {
 }
 
 # Restrict each scheduler invocation to a bounded amount of work.
-proc ::web::payments::batch_limit {limit} {
+proc ::ttrek::web::payments::batch_limit {limit} {
     if {![string is integer -strict $limit] || $limit < 1 || $limit > 1000} {error "batch limit must be 1 through 1000"}
 }
 
 # Enqueue one eligible reload by -user_id or -customer_id.
-proc ::web::payments::schedule_reload {service args} {$service schedule {*}$args}
+proc ::ttrek::web::payments::schedule_reload {service args} {$service schedule {*}$args}
 
 # Enqueue a bounded batch of eligible reloads across this tenant.
-proc ::web::payments::schedule_reloads {service {limit 100}} {$service schedule_many $limit}
+proc ::ttrek::web::payments::schedule_reloads {service {limit 100}} {$service schedule_many $limit}
 
 # Process due reloads with optional -limit, -user_id or -customer_id.
-proc ::web::payments::process_reloads {service args} {$service process {*}$args}
+proc ::ttrek::web::payments::process_reloads {service args} {$service process {*}$args}

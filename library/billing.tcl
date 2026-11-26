@@ -1,5 +1,5 @@
 # Display Stripe amounts in their charge currency's integer minor units.
-proc ::web::payments::money {amount currency} {
+proc ::ttrek::web::payments::money {amount currency} {
     set digits 2
     if {$currency in {bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf}} {set digits 0}
     if {$currency in {isk ugx}} {set digits 2}
@@ -14,13 +14,13 @@ proc ::web::payments::money {amount currency} {
 }
 
 # Format a billing date in UTC without depending on the host timezone.
-proc ::web::payments::day {timestamp} {
+proc ::ttrek::web::payments::day {timestamp} {
     if {$timestamp eq "" || $timestamp==0} {return ""}
     clock format $timestamp -gmt 1 -format %Y-%m-%d
 }
 
 # Select the display fields for one billing row, omitting Stripe credentials and card data.
-proc ::web::payments::summary {resource item} {
+proc ::ttrek::web::payments::summary {resource item} {
     set id [dict get $item id]
     set label $id
     set status [dict getdef $item status ""]
@@ -63,15 +63,15 @@ proc ::web::payments::summary {resource item} {
     return $row
 }
 
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Persist only a tenant-bound encrypted projection of a Stripe object.
     method SaveSummary {account resource object {seen {}}} {
         if {$seen eq ""} {set seen [clock seconds]}
         set owner [dict get $account id]
-        set summary [::web::payments::summary $resource $object]
+        set summary [::ttrek::web::payments::summary $resource $object]
         set tag [my Tag $resource [dict get $object id]]
         set context [list billing $owner $resource $tag]
-        set params [dict create account $owner resource $resource external $tag id [::web::payments::new_id bill] \
+        set params [dict create account $owner resource $resource external $tag id [::ttrek::web::payments::new_id bill] \
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
         ::tpersist::db_transaction $db {
             set saved [my Insert wp_billing {id :id account :account resource :resource external_id :external

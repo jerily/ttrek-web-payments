@@ -1,4 +1,4 @@
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Encrypt an application value for just this tenant, account and field.
     method Seal {context value} {
         set aad [encoding convertto utf-8 [list web-payments $tenant {*}$context]]

@@ -1,17 +1,17 @@
-# web-payments
+# ttrek-web-payments
 
 A mountable Tcl billing page with deferred Stripe checkout, saved cards, subscriptions and automatic credit reloads. It uses the private core and subscriptions SDKs. All application records live in the host’s `tpersist` database. SQLite and PostgreSQL are supported.
 
 ## Mount
 
 ```tcl
-package require web-payments
-::web::payments::initdb $connection
+package require ttrek-web-payments
+::ttrek::web::payments::initdb $connection
 set config [dict create stripe_publishable_key $publishableKey \
     catalog_file /etc/myapp/billing-catalog.json \
     cancellation_modes {period_end immediate} auto_reload_enabled true]
 set secrets [dict create stripe_secret_key $secretKey stripe_webhook_secret $endpointSecret]
-set billing [::web::payments::mount $router -user $users -store [dict get $users -store] \
+set billing [::ttrek::web::payments::mount $router -user $users -store [dict get $users -store] \
     -config $config -secret_config $secrets]
 ```
 
@@ -36,11 +36,11 @@ Run `initdb` once during deployment. Mount before a catch-all route. Each worker
 Use the same trusted Jinja layout source for account and billing mounts. The master supplies a `body` block. The packaged billing and checkout children include their stylesheet and load Stripe.js and checkout.js on checkout or reload recovery.
 
 ```tcl
-set siteMaster [::web::user::read_text /etc/myapp/templates/page.html.jinja]
+set siteMaster [::ttrek::web::user::read_text /etc/myapp/templates/page.html.jinja]
 dict set config master_template $siteMaster
 dict set config title {Example Shop}
 dict set config properties [dict create account_url [list S /members]]
-set billing [::web::payments::mount $router -prefix /pay -user $users \
+set billing [::ttrek::web::payments::mount $router -prefix /pay -user $users \
     -store [dict get $users -store] -config $config -secret_config $secrets]
 ```
 
@@ -49,7 +49,7 @@ set billing [::web::payments::mount $router -prefix /pay -user $users \
 | `master_template` | Trusted template source replacing `page.html.jinja` on this mount. |
 | `templates` | Dictionary of template names and sources. Entries override the packaged templates. A nonempty `master_template` takes precedence over the dictionary’s `page.html.jinja`. |
 | `template_renderer` | Trusted Tcl command prefix called with a template filename and JSON context. The host owns template loading, validation, and rendering when it supplies this option. |
-| `validate_templates` | Defaults to true. Validates the composed templates at mount time with the built-in renderer. Call `::web::payments::prepare_templates $config` to prepare the same dictionary during packaging. |
+| `validate_templates` | Defaults to true. Validates the composed templates at mount time with the built-in renderer. Call `::ttrek::web::payments::prepare_templates $config` to prepare the same dictionary during packaging. |
 | `properties` | Extra typed template fields, e.g. `[dict create account_url [list S /members]]`. Package fields take precedence. |
 | `title` | Site name supplied to the master as `brand`. Defaults to `Billing`. The page supplies its own `title`. |
 | `assets_url` | Base URL for billing.css and checkout.js. Defaults to the page prefix plus `/assets`. Use a same-origin location permitted by the payment CSP. |
@@ -72,7 +72,7 @@ Call `$service payment_status $uid $id` on return or from a reconciliation worke
 
 Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
 
-Opening checkout reserves a local quote. Submit checks the quote and creates the intent. For a locally selected card, the server verifies it with Stripe for the signed-in customer before returning the on-session confirmation step. Card entry uses Stripe Elements. Retrying the same submission reuses the original Stripe object. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
+Opening checkout reserves a local quote. Submit checks the quote and creates the intent. For a locally selected card, the server verifies it with Stripe for the signed-in customer before returning the on-session confirmation step. Card entry uses Stripe Elements. Retrying the same submission reuses the original Stripe object. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::ttrek::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing lists the current customer’s subscriptions, payments, charges, invoices and payment methods.
 
 Register the HTTPS endpoint `/billing/webhook` for v1 snapshot events. Subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, and `setup_intent.succeeded`. To update the billing history between visits, also subscribe to the relevant charge, invoice, customer.subscription, and payment_method events. Supply the original bytes as `request.rawBody`, a base64 body with `isBase64Encoded`, or unchanged UTF-8 text. A verified success credits the purchased pack exactly once.
 
@@ -82,16 +82,16 @@ The four browser POST routes verify the session CSRF token and validate submitte
 
 ```tcl
 # Retain the usage ID with the host operation and reuse it when retrying.
-set usageId [::web::payments::new_id use]
-::web::payments::spend_credits $billing $userId 5 $usageId
+set usageId [::ttrek::web::payments::new_id use]
+::ttrek::web::payments::spend_credits $billing $userId 5 $usageId
 
 # Call these from a periodic worker with its own tpersist connection.
-::web::payments::schedule_reloads $billing 100
-::web::payments::process_reloads $billing -limit 100
+::ttrek::web::payments::schedule_reloads $billing 100
+::ttrek::web::payments::process_reloads $billing -limit 100
 
 # Both single-account operations accept -user_id or -customer_id.
-::web::payments::schedule_reload $billing -customer_id $stripeCustomerId
-::web::payments::process_reloads $billing -customer_id $stripeCustomerId
+::ttrek::web::payments::schedule_reload $billing -customer_id $stripeCustomerId
+::ttrek::web::payments::process_reloads $billing -customer_id $stripeCustomerId
 ```
 
 A standalone worker can call `prepare_mount` with the same store, configuration and secrets. The scheduler queues one charge per low-balance episode. The worker rechecks consent, price and balance, leases the job, and uses its prefixed KSUID as the Stripe idempotency key. A decline pauses reloads. Bank authentication appears on the billing page. An unresolved submission approaching Stripe’s idempotency retention window is held for reconciliation with the original intent. Re-deliver its success webhook after verifying it in Stripe.

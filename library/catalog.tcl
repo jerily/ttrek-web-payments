@@ -1,5 +1,5 @@
 # Normalize a fixed Stripe price or legacy plan into a single purchasable unit.
-proc ::web::payments::price_offer {resource price product} {
+proc ::ttrek::web::payments::price_offer {resource price product} {
     if {![dict getdef $price active 1] || ![dict getdef $product active 1] ||
         [dict getdef $price billing_scheme per_unit] ne "per_unit" ||
         [dict getdef $price transform_quantity ""] ne "" || [dict getdef $price transform_usage ""] ne ""} {return {}}
@@ -26,8 +26,8 @@ proc ::web::payments::price_offer {resource price product} {
 }
 
 # Load the configured Stripe-shaped catalog and reject ambiguous or broken references.
-proc ::web::payments::read_catalog {file} {
-    set json [::web::user::read_text $file]
+proc ::ttrek::web::payments::read_catalog {file} {
+    set json [::ttrek::web::user::read_text $file]
     lassign [::tjson::json_to_typed $json] type tree
     if {$type ne "M" || [lindex [dict get $tree products] 0] ne "L"} {error "expected a products array"}
     set products {}
@@ -59,16 +59,16 @@ proc ::web::payments::read_catalog {file} {
 }
 
 # Keep only the fields to which the customer agreed, in a stable order.
-proc ::web::payments::quote {offer} {
+proc ::ttrek::web::payments::quote {offer} {
     set terms {}
     foreach key {resource id product amount currency interval count credits} {dict set terms $key [dict get $offer $key]}
     return $terms
 }
 
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Keep the last complete public catalog for billing pages during a Stripe outage.
     method StoreCatalog {offers} {
-        set params [dict create id [::web::payments::new_id catalog] offers $offers]
+        set params [dict create id [::ttrek::web::payments::new_id catalog] offers $offers]
         ::tpersist::db_transaction $db {
             if {[my Insert wp_catalog {id :id offers :offers} $params tenant id] eq {}} {
                 my Update wp_catalog {offers :offers} {offers<>:offers} [dict create offers $offers]
@@ -85,7 +85,7 @@ oo::define ::web::payments::Service {
         while {1} {
             set page [$stripe prices list -params $params]
             foreach price [dict get $page data] {
-                set offer [::web::payments::price_offer prices $price [dict get $price product]]
+                set offer [::ttrek::web::payments::price_offer prices $price [dict get $price product]]
                 if {$offer eq {}} {continue}
                 set key [dict get $offer key]
                 if {[dict exists $offers $key]} {error "duplicate Stripe lookup key"}
@@ -99,7 +99,7 @@ oo::define ::web::payments::Service {
     # Resolve the offer by its server-controlled catalog key.
     method Offer {key} {
         set offers [my catalog]
-        if {![dict exists $offers $key]} {::web::payments::fail 404 "Offer unavailable."}
+        if {![dict exists $offers $key]} {::ttrek::web::payments::fail 404 "Offer unavailable."}
         return [dict get $offers $key]
     }
 
@@ -110,13 +110,13 @@ oo::define ::web::payments::Service {
             set resource [dict get $offer resource]
             set price [$stripe $resource retrieve [dict get $offer id] -params {{expand[]} product}]
             dict set price metadata credits [dict get $offer credits]
-            set remote [::web::payments::price_offer $resource $price [dict get $price product]]
-            if {$remote eq {} || [::web::payments::quote $remote] ne $terms} {
-                ::web::payments::fail 409 "Price changed or unavailable. Review the current offer."
+            set remote [::ttrek::web::payments::price_offer $resource $price [dict get $price product]]
+            if {$remote eq {} || [::ttrek::web::payments::quote $remote] ne $terms} {
+                ::ttrek::web::payments::fail 409 "Price changed or unavailable. Review the current offer."
             }
         }
-        if {[::web::payments::quote $offer] ne $terms} {
-            ::web::payments::fail 409 "Offer changed. Review the current terms."
+        if {[::ttrek::web::payments::quote $offer] ne $terms} {
+            ::ttrek::web::payments::fail 409 "Offer changed. Review the current terms."
         }
     }
 }

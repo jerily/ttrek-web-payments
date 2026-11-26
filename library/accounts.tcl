@@ -1,11 +1,11 @@
-oo::define ::web::payments::Service {
+oo::define ::ttrek::web::payments::Service {
     # Allocate or retrieve the tenant's stable billing account for a host user.
     method Account {uid} {
         if {$uid eq ""} {error "user ID is required"}
         set params [dict create uid $uid]
         set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
         if {$row ne {}} {return [my OpenAccount $row]}
-        dict set params id [::web::payments::new_id pacct]
+        dict set params id [::ttrek::web::payments::new_id pacct]
         my Insert wp_accounts {id :id uid :uid} $params {tenant uid}
         return [my OpenAccount [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]]
     }
@@ -20,7 +20,7 @@ oo::define ::web::payments::Service {
         set row [lindex [my Select wp_accounts {customer,customer_since} {id=:id} [dict create id $id]] 0]
         if {[dict getdef $row customer ""] ne ""} {return [my Unseal [list customer $id] [dict get $row customer]]}
         if {$now - [dict get $row customer_since] >= 82800} {
-            ::web::payments::fail 409 "Customer creation needs reconciliation."
+            ::ttrek::web::payments::fail 409 "Customer creation needs reconciliation."
         }
         set customer [dict get [$stripe customers create -params [list {metadata[web_payments_account]} $id] \
             -idempotency_key $id] id]
@@ -37,24 +37,24 @@ oo::define ::web::payments::Service {
         set id [dict get $account id]
         set current [dict getdef $account customer ""]
         if {$current eq $customer && $current ne ""} {return $customer}
-        if {$current ne ""} {::web::payments::fail 409 "Billing account already has a Stripe customer."}
+        if {$current ne ""} {::ttrek::web::payments::fail 409 "Billing account already has a Stripe customer."}
         set record [$stripe customers retrieve $customer]
         set owner [dict getdef $record metadata web_payments_account ""]
         if {[dict get $record id] ne $customer || [dict getdef $record deleted 0] ||
             [dict get $record livemode] != $live || ($owner ne "" && $owner ne $id)} {
-            ::web::payments::fail 409 "Customer is unavailable for this billing account."
+            ::ttrek::web::payments::fail 409 "Customer is unavailable for this billing account."
         }
         set tag [my Tag customer $customer]
         set params [dict create id $id tag $tag encrypted [my Seal [list customer $id] $customer] owner $owner]
         ::tpersist::db_transaction $db {
             set linked [my Target -customer_id $customer]
             if {$linked ne {} && [dict get $linked id] ne $id} {
-                ::web::payments::fail 409 "Customer is already linked to another user."
+                ::ttrek::web::payments::fail 409 "Customer is already linked to another user."
             }
             set saved [my Update wp_accounts {customer :encrypted customer_tag :tag} \
                 {id=:id AND (customer IS NULL OR customer_tag=:tag) AND (customer_since=0 OR id=:owner)} \
                 $params {id}]
-            if {$saved eq {}} {::web::payments::fail 409 "Customer mapping changed or awaits reconciliation."}
+            if {$saved eq {}} {::ttrek::web::payments::fail 409 "Customer mapping changed or awaits reconciliation."}
         }
         return $customer
     }
@@ -69,7 +69,7 @@ oo::define ::web::payments::Service {
         }
         set account [dict get [my Account $uid] id]
         set params [dict create account $account reference $reference delta [expr {-$quantity}] \
-            id [::web::payments::new_id credit] now [clock seconds]]
+            id [::ttrek::web::payments::new_id credit] now [clock seconds]]
         ::tpersist::db_transaction $db {
             set inserted [my Insert wp_ledger {id :id account :account reference :reference delta :delta created_at :now} \
                 $params {tenant reference} {id}]
@@ -77,11 +77,11 @@ oo::define ::web::payments::Service {
                 set old [lindex [my Select wp_ledger {account,delta} {reference=:reference} \
                     [dict filter $params key reference]] 0]
                 if {[dict get $old account] ne $account || [dict get $old delta] != -$quantity} {
-                    ::web::payments::fail 409 "Usage ID already belongs to a different debit."
+                    ::ttrek::web::payments::fail 409 "Usage ID already belongs to a different debit."
                 }
             } elseif {[my Update wp_accounts {balance balance+:delta} {id=:account AND balance+:delta>=0} \
                 [dict filter $params key delta account] {id}] eq {}} {
-                ::web::payments::fail 409 "Insufficient credits."
+                ::ttrek::web::payments::fail 409 "Insufficient credits."
             }
             set balance [my balance $uid]
         }
@@ -90,11 +90,11 @@ oo::define ::web::payments::Service {
 }
 
 # Debit credits once for a host-generated use_ KSUID.
-proc ::web::payments::spend_credits {service uid quantity usageId} {
+proc ::ttrek::web::payments::spend_credits {service uid quantity usageId} {
     $service spend $uid $quantity $usageId
 }
 
 # Link a pre-existing Stripe customer after the host has established ownership.
-proc ::web::payments::link_customer {service uid customerId} {
+proc ::ttrek::web::payments::link_customer {service uid customerId} {
     $service link_customer $uid $customerId
 }

@@ -1,27 +1,27 @@
-# Mount the real web-user and billing packages with a signed-in SQLite-backed session.
+# Mount the real ttrek-web-user and billing packages with a signed-in SQLite-backed session.
 proc start_http {{settings {}}} {
     global keys service stripe router httpDb handles cookie csrf uid auth
     set ::env(ENV) LOCAL
-    set httpDb [::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
-    ::web::user::initdb $httpDb {db_dialect sqlite}
-    ::web::payments::initdb $httpDb
+    set httpDb [::ttrek::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
+    ::ttrek::web::user::initdb $httpDb {db_dialect sqlite}
+    ::ttrek::web::payments::initdb $httpDb
     set handles [list [::tink::register_keyset [dict get $keys aead_keyset]] [::tink::register_keyset [dict get $keys mac_keyset]]]
-    set store [::web::user::create -connection $httpDb -config [dict create db_dialect sqlite tenant shop \
+    set store [::ttrek::web::user::create -connection $httpDb -config [dict create db_dialect sqlite tenant shop \
         require_https_origin false secure_cookies false require_email_delivery false aws_email_enabled false \
         aead [lindex $handles 0] mac [lindex $handles 1] email_hash_salt fixtures]]
     set router [::tpathexp::router]
-    set auth [::web::user::mount $router -store $store -config {origin http://localhost:8080}]
-    set service [::web::payments::mount $router -store $store -user $auth -secret_config [dict remove $keys aead_keyset mac_keyset] \
+    set auth [::ttrek::web::user::mount $router -store $store -config {origin http://localhost:8080}]
+    set service [::ttrek::web::payments::mount $router -store $store -user $auth -secret_config [dict remove $keys aead_keyset mac_keyset] \
         -config [dict merge [dict create stripe_publishable_key pk_test_fixture catalog_file [file join $::root examples catalog.json]] $settings]]
     set stripe [TestStripe new]
     use_fixture $service $stripe
-    set uid [::web::payments::new_id user]
-    ::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 \
-        email_key [::web::user::email_key $store t@example.com] email [::web::user::seal $store t@example.com [list email $uid]] \
+    set uid [::ttrek::web::payments::new_id user]
+    ::ttrek::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 \
+        email_key [::ttrek::web::user::email_key $store t@example.com] email [::ttrek::web::user::seal $store t@example.com [list email $uid]] \
         password unused mfa_secret {} last_step -1 revision 0 created_at 1]
-    set token [::web::user::new_session $store auth $uid]
-    set cookie [lindex [split [dict get [::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
-    set csrf [::web::user::csrf_token $auth $token]
+    set token [::ttrek::web::user::new_session $store auth $uid]
+    set cookie [lindex [split [dict get [::ttrek::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
+    set csrf [::ttrek::web::user::csrf_token $auth $token]
 }
 
 # Dispatch an authenticated browser request through the native router.
@@ -77,7 +77,7 @@ test mount-layout {body-only master, child overrides, escaped properties and ass
 
 test mount-layout-isolation {two mounted services retain independent layouts} -setup {
     start_http
-    set second [::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /second \
+    set second [::ttrek::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /second \
         -secret_config [dict remove $keys aead_keyset mac_keyset] -config [dict create \
         stripe_publishable_key pk_test_fixture catalog_file [file join $root examples catalog.json] \
         master_template {<article>{% block body %}{% endblock %}</article>} assets_url /custom/assets/]]
@@ -92,10 +92,10 @@ test mount-layout-isolation {two mounted services retain independent layouts} -s
 test mount-layout-validation {invalid templates fail during mount unless validation is disabled} -setup start_http -body {
     set invalid [dict create master_template {{% invalid %}}]
     set options [dict merge $invalid {stripe_publishable_key pk_test_fixture}]
-    list [catch {::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /invalid \
+    list [catch {::ttrek::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /invalid \
         -config $options -secret_config [dict remove $keys aead_keyset mac_keyset]}] \
-        [dict get [::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] page.html.jinja] \
-        [catch {::web::payments::prepare_templates {validate_templates sometimes}}]
+        [dict get [::ttrek::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] page.html.jinja] \
+        [catch {::ttrek::web::payments::prepare_templates {validate_templates sometimes}}]
 } -cleanup stop_http -result {1 {{% invalid %}} 1}
 
 test mount-layout-renderer {renderer owns loading and receives the template name and typed context} -setup {
@@ -214,8 +214,8 @@ test http-reload-consent {the signed-in customer can submit the complete opt-in 
     set step [$service submit $uid [dict get $setup id]]
     set intent [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
     $stripe card [dict get $intent customer] pm_fixture
-    set terms [::web::payments::quote [dict get [$service catalog] credits-100]]
-    set pack credits-100~[::web::payments::quote_tag $terms]
+    set terms [::ttrek::web::payments::quote [dict get [$service catalog] credits-100]]
+    set pack credits-100~[::ttrek::web::payments::quote_tag $terms]
     dict get [browse POST /billing/auto-reload [list csrf $csrf consent yes minimum 10 pack $pack method pm_fixture]] statusCode
 } -cleanup stop_http -result 303
 
