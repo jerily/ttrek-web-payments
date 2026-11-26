@@ -194,7 +194,7 @@ oo::define ::web::payments::Service {
             switch -- $action {
                 billing - billing_slash {return [my BillingPage $uid $csrf $request]}
                 checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]]]}
-                order {return [my CheckoutPage $uid $csrf [my ReservedOrder $uid [dict get $path id]]]}
+                order {return [my CheckoutPage $uid $csrf [my reserved_order $uid [dict get $path id]]]}
                 setup {return [my CheckoutPage $uid $csrf [my checkout $uid]]}
             }
         }

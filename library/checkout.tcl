@@ -38,7 +38,8 @@ oo::define ::web::payments::Service {
             link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
     }
 
-    method ReservedOrder {uid id} {
+    # Reopen a buyer's reserved host checkout with the terms used by submit.
+    method reserved_order {uid id} {
         set account [my Account $uid]
         set row [lindex [my Select wp_orders {quote, status} {account=:account AND id=:id AND kind='payment' AND offer=''} \
             [dict create account [dict get $account id] id $id]] 0]
