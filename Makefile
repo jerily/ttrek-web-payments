@@ -2,7 +2,7 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 TCLSH ?= ttrek run tclsh9.1
 NODE ?= node
-PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.7
+PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.8
 
 .PHONY: all install test
 all:
@@ -17,6 +17,8 @@ install:
 	install -m 644 templates/*.jinja "$(PACKAGE_DIR)/templates/"
 	install -m 644 schemas/*.json "$(PACKAGE_DIR)/schemas/"
 	install -m 644 sql/*.json "$(PACKAGE_DIR)/sql/"
+	install -d "$(PACKAGE_DIR)/docs"
+	install -m 644 docs/*.md "$(PACKAGE_DIR)/docs/"
 	install -m 644 api.json "$(PACKAGE_DIR)/"
 
 test:
