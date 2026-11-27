@@ -59,7 +59,7 @@ oo::define ::ttrek::web::payments::Service {
         ::tpersist::db_transaction $db {
             set rows [my Update wp_accounts {reload_id :job} \
                 {id=:account AND enabled=1 AND armed=1 AND reload_id='' AND balance<minimum} \
-                [dict filter $params key job account] {consent}]
+                [dict filter $params key job account] {consent} account]
             if {$rows eq {}} {return {}}
             dict set params consent [dict get [lindex $rows 0] consent]
             set consent [lindex [my Select wp_consents {offer,quote,method} {account=:account AND id=:consent} \
@@ -109,7 +109,7 @@ oo::define ::ttrek::web::payments::Service {
         ::tpersist::db_transaction $db {
             set account [lindex [my Update wp_accounts {reload_id :id} \
                 {id=:account AND enabled=1 AND consent=:consent AND reload_id=:id AND balance<minimum} \
-                [dict filter $params key id account consent] {customer}] 0]
+                [dict filter $params key id account consent] {customer} account] 0]
             if {$account eq {} || ![dict get $config auto_reload_enabled]} {
                 if {[dict get $row sent_at]} {
                     my EndReload $job review "An earlier charge needs reconciliation." $claim

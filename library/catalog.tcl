@@ -70,7 +70,7 @@ oo::define ::ttrek::web::payments::Service {
     method StoreCatalog {offers} {
         set params [dict create id [::ttrek::web::payments::new_id catalog] offers $offers]
         ::tpersist::db_transaction $db {
-            if {[my Insert wp_catalog {id :id offers :offers} $params tenant id] eq {}} {
+            if {![my Insert wp_catalog {id :id offers :offers} $params tenant]} {
                 my Update wp_catalog {offers :offers} {offers<>:offers} [dict create offers $offers]
             }
         }

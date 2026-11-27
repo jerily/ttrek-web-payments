@@ -4,6 +4,8 @@ set root [file dirname [file dirname [file normalize [info script]]]]
 set auto_path [linsert $auto_path 0 $root]
 # Register the checkout explicitly when the same version is also installed.
 apply {{dir} {source [file join $dir pkgIndex.tcl]}} $root
+::tcltest::testConstraint mysql [info exists ::env(WEB_PAYMENTS_TEST_MYSQL)]
+if {[::tcltest::testConstraint mysql]} {package require tpersist-mysql}
 package require ttrek-web-payments
 source [file join $root tests fixture.tcl]
 set keys [dict create stripe_secret_key sk_test_fixture stripe_webhook_secret whsec_fixture \
@@ -257,6 +259,40 @@ test reload-two-workers {two tpersist connections cannot charge the same low-bal
     stop
     file delete $databasePath
 } -result {waiting {{} {}} 0 1}
+
+test debit-mysql-snapshot {a competing debit can be retried after its transaction becomes visible} -constraints mysql -setup {
+    set tenant [::ttrek::web::payments::new_id tenant]
+    set uid [::ttrek::web::payments::new_id user]
+    set reference [::ttrek::web::payments::new_id use]
+    set options [dict replace $::env(WEB_PAYMENTS_TEST_MYSQL) -isolation repeatableread]
+    foreach worker {reader writer} {
+        set conn($worker) [::tpersist::db_connect_config [dict create db_dialect mysql mysql $options]]
+        if {$worker eq "reader"} {::ttrek::web::payments::initdb $conn($worker)}
+        set workerService($worker) [::ttrek::web::payments::prepare_mount -store [dict create -tenant $tenant -connection $conn($worker)] \
+            -config {stripe_publishable_key pk_test_fixture} -secret_config $keys]
+    }
+    $workerService(writer) balance $uid
+    set credit [::tpersist::db_values [::tpersist::db_update wp_accounts] {balance 10}]
+    ::tpersist::db_execute $conn(writer) [::tpersist::db_where $credit -expr {tenant=:tenant AND uid=:uid}] \
+        -params [dict create tenant [list $tenant test] uid $uid]
+} -body {
+    ::tpersist::db_begin $conn(reader)
+    try {
+        set before [$workerService(reader) balance $uid]
+        set after [$workerService(writer) spend $uid 3 $reference]
+        catch {$workerService(reader) spend $uid 3 $reference} message opts
+    } finally {::tpersist::db_rollback $conn(reader)}
+    list $before $after [dict get $opts -errorcode] [$workerService(reader) spend $uid 3 $reference]
+} -cleanup {
+    foreach table {wp_ledger wp_accounts} {
+        set cleanup [::tpersist::db_where [::tpersist::db_delete $table] -expr {tenant=:tenant}]
+        ::tpersist::db_execute $conn(writer) $cleanup -params [dict create tenant [list $tenant test]]
+    }
+    foreach worker {reader writer} {
+        $workerService($worker) destroy
+        ::tpersist::db_disconnect $conn($worker)
+    }
+} -result {10 7 {TDBC CONSTRAINT_VIOLATION 23000 MYSQL 1062} 7}
 
 source [file join $root tests http.test]
 set failures $::tcltest::numTests(Failed)

@@ -75,8 +75,8 @@ oo::define ::ttrek::web::payments::Service {
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
         ::tpersist::db_transaction $db {
             set saved [my Insert wp_billing {id :id account :account resource :resource external_id :external
-                summary :summary created_at :created seen_at :seen} $params {tenant resource external_id} id]
-            if {$saved eq {}} {
+                summary :summary created_at :created seen_at :seen} $params {tenant resource external_id}]
+            if {!$saved} {
                 my Update wp_billing {summary :summary seen_at :seen} \
                     {resource=:resource AND external_id=:external AND account=:account AND seen_at<=:seen} \
                     [dict filter $params key summary seen resource external account]
