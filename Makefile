@@ -2,7 +2,7 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 TCLSH ?= ttrek run tclsh9.1
 NODE ?= node
-PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.8
+PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.9
 
 .PHONY: all install test
 all:
@@ -19,7 +19,7 @@ install:
 	install -m 644 sql/*.json "$(PACKAGE_DIR)/sql/"
 	install -d "$(PACKAGE_DIR)/docs"
 	install -m 644 docs/*.md "$(PACKAGE_DIR)/docs/"
-	install -m 644 api.json "$(PACKAGE_DIR)/"
+	install -m 644 app.json "$(PACKAGE_DIR)/"
 
 test:
 	$(TCLSH) "$(CURDIR)/tests/all.tcl"

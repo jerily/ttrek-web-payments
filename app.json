@@ -1,5 +1,5 @@
 {
-  "format": "ttrek-web-api/1",
+  "format": "ttrek-web-app/1",
   "package": "ttrek-web-payments",
   "summary": "Manage customer billing and credit reloads.",
   "mount": {
