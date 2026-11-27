@@ -3,12 +3,12 @@ package require stripe-sdk-tcl-core 0.1.3
 package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
-package require tpersist 0.1.8
+package require tpersist 0.1.13
 package require ttrek-web-core 0.2.0
 package require topenapi 0.2
 package require ttrek-web-user 1.0
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.9
+package require -exact ttrek-web-payments::manifest 0.1.10
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -29,7 +29,7 @@ proc ::ttrek::web::payments::fail {status message} {
 # Create the billing tables on a host-owned tpersist connection during deployment.
 proc ::ttrek::web::payments::initdb {connection} {
     variable root
-    ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true
+    ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true -mysql_binary_collation true
 }
 
 # Validate a checkout profile and return the billing fields in display order.
@@ -171,15 +171,59 @@ oo::class create ::ttrek::web::payments::Service {
     }
 
     method Update {table assignments predicate params {returning {}}} {
-        my Write [my Scoped [::tpersist::db_update [my Table $table]] $predicate] $assignments $params $returning
+        set statement [my Scoped [::tpersist::db_update [my Table $table]] $predicate]
+        if {$returning eq "" || [::tpersist::db_dialect $db] ne "mysql"} {
+            return [my Write $statement $assignments $params $returning]
+        }
+        # Lock the matched row before changing it. Some predicates cease to match
+        # after the write, and MySQL reports zero changed rows for a no-op.
+        ::tpersist::db_transaction $db {
+            set select [my Scoped [::tpersist::db_select [my Table $table] -columns id] $predicate]
+            set rows [my LockedRows $select $params]
+            if {![llength $rows]} {return {}}
+            if {[llength $rows] != 1} {error "Expected a single billing record"}
+            my Write $statement $assignments $params {}
+            set select [my Scoped [::tpersist::db_select [my Table $table] -expr $returning] {id=:id}]
+            my LockedRows $select [lindex $rows 0]
+        }
+    }
+
+    method LockedRows {select params} {
+        set bindings {}
+        foreach key [dict get [::tpersist::db_compile $select -dialect mysql] required] {
+            dict set bindings $key [dict get $params $key]
+        }
+        dict get [::tpersist::db_execute $db $select -params $bindings -for_update true] rows
     }
 
     method Insert {table assignments params {conflict {}} {returning {}}} {
         set statement [::tpersist::db_insert [my Table $table]]
-        if {$conflict ne ""} {set statement [::tpersist::db_on_conflict $statement $conflict {}]}
         dict set assignments tenant :tenant
         dict set params tenant $tenant
-        my Write $statement $assignments $params $returning
+        if {[::tpersist::db_dialect $db] ne "mysql" || ($conflict eq "" && $returning eq "")} {
+            if {$conflict ne ""} {set statement [::tpersist::db_on_conflict $statement $conflict {}]}
+            return [my Write $statement $assignments $params $returning]
+        }
+        ::tpersist::db_transaction $db {
+            try {
+                my Write $statement $assignments $params {}
+            } trap {TDBC CONSTRAINT_VIOLATION 23000 MYSQL 1062} {message options} {
+                if {$conflict ne ""} {
+                    set select [::tpersist::db_select [my Table $table] -columns id]
+                    foreach col $conflict {
+                        set select [::tpersist::db_where $select [::tpersist::db_eq [::tpersist::db_col $col] \
+                            [::tpersist::db_expr [dict get $assignments $col]]]]
+                    }
+                    if {[llength [my LockedRows $select $params]]} {return {}}
+                }
+                return -options $options $message
+            }
+            if {$returning eq ""} {return {}}
+            set select [::tpersist::db_select [my Table $table] -expr $returning]
+            set select [::tpersist::db_where $select [::tpersist::db_eq [::tpersist::db_col id] \
+                [::tpersist::db_expr [dict get $assignments id]]]]
+            my LockedRows $select $params
+        }
     }
 
     # Attach the package's routes to the host router.
@@ -211,4 +255,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.9
+package provide ttrek-web-payments 0.1.10
