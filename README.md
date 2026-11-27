@@ -1,6 +1,6 @@
 # ttrek-web-payments
 
-A mountable Tcl billing page with deferred Stripe checkout, saved cards, subscriptions and automatic credit reloads. It uses the private core and subscriptions SDKs. All application records live in the host’s `tpersist` database. SQLite and PostgreSQL are supported.
+A mountable Tcl billing page with deferred Stripe checkout, saved cards, subscriptions and automatic credit reloads. It uses the private core and subscriptions SDKs. All application records live in the host’s `tpersist` database. Billing storage supports SQLite, PostgreSQL and MySQL 8. The signed-in HTTP mount also needs a session backend for the selected database.
 
 ## Mount
 

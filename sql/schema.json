@@ -5,16 +5,19 @@
       "name": "wp_accounts",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "uid": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "customer": {
@@ -51,7 +54,8 @@
           "default": ""
         },
         "reload_id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true,
           "default": ""
         },
@@ -66,7 +70,8 @@
           "default": 1
         },
         "customer_tag": {
-          "type": "text"
+          "type": "varchar",
+          "length": 255
         }
       },
       "indexes": [
@@ -100,16 +105,19 @@
       "name": "wp_consents",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "account": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "method": {
@@ -150,20 +158,24 @@
       "name": "wp_orders",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "account": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "kind": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "offer": {
@@ -175,11 +187,13 @@
           "not_null": true
         },
         "status": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "remote": {
-          "type": "text"
+          "type": "varchar",
+          "length": 255
         },
         "consent": {
           "type": "text",
@@ -242,20 +256,24 @@
       "name": "wp_ledger",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "account": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "reference": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "delta": {
@@ -289,16 +307,19 @@
       "name": "wp_events",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "external_id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "event_type": {
@@ -325,24 +346,29 @@
       "name": "wp_billing",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true,
           "not_null": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "account": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "resource": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "external_id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true
         },
         "summary": {
@@ -383,11 +409,13 @@
       "name": "wp_catalog",
       "columns": {
         "id": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "primary_key": true
         },
         "tenant": {
-          "type": "text",
+          "type": "varchar",
+          "length": 255,
           "not_null": true,
           "unique": true
         },
