@@ -3,7 +3,7 @@ package require stripe-sdk-tcl-core 0.1.3
 package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
-package require tpersist 0.1.13
+package require tpersist 0.1.12
 package require ttrek-web-core 0.2.0
 package require topenapi 0.2
 package require ttrek-web-user 1.0
@@ -29,7 +29,7 @@ proc ::ttrek::web::payments::fail {status message} {
 # Create the billing tables on a host-owned tpersist connection during deployment.
 proc ::ttrek::web::payments::initdb {connection} {
     variable root
-    ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true -mysql_binary_collation true
+    ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true
 }
 
 # Validate a checkout profile and return the billing fields in display order.
@@ -160,69 +160,59 @@ oo::class create ::ttrek::web::payments::Service {
         dict get [::tpersist::db_execute $db $query -params $params] rows
     }
 
-    method Write {statement assignments params returning} {
+    method Write {statement assignments params} {
         set values {}
         dict for {column expression} $assignments {
             dict set values $column [::tpersist::db_expr $expression]
         }
         set statement [::tpersist::db_values $statement $values -expressions]
-        if {$returning ne ""} {set statement [::tpersist::db_returning $statement -expr $returning]}
-        dict get [::tpersist::db_execute $db $statement -params $params] rows
+        dict get [::tpersist::db_execute $db $statement -params $params] rowcount
     }
 
-    method Update {table assignments predicate params {returning {}}} {
+    method Update {table assignments predicate params {returning {}} {idParam id}} {
         set statement [my Scoped [::tpersist::db_update [my Table $table]] $predicate]
-        if {$returning eq "" || [::tpersist::db_dialect $db] ne "mysql"} {
-            return [my Write $statement $assignments $params $returning]
+        if {$returning eq ""} {
+            my Write $statement $assignments $params
+            return {}
         }
-        # Lock the matched row before changing it. Some predicates cease to match
-        # after the write, and MySQL reports zero changed rows for a no-op.
+
+        # A matching retry can set the same values a second time. Advancing the
+        # revision makes rowcount reliable even on drivers counting changed rows.
+        set id [dict get $params $idParam]
+        dict set assignments revision revision+1
         ::tpersist::db_transaction $db {
-            set select [my Scoped [::tpersist::db_select [my Table $table] -columns id] $predicate]
-            set rows [my LockedRows $select $params]
-            if {![llength $rows]} {return {}}
-            if {[llength $rows] != 1} {error "Expected a single billing record"}
-            my Write $statement $assignments $params {}
-            set select [my Scoped [::tpersist::db_select [my Table $table] -expr $returning] {id=:id}]
-            my LockedRows $select [lindex $rows 0]
+            set count [my Write $statement $assignments $params]
+            if {$count == 0} {return {}}
+            if {$count != 1} {error "Expected a single billing record"}
+            if {$returning eq "id"} {return [list [dict create id $id]]}
+            my Select $table $returning {id=:id} [dict create id $id]
         }
     }
 
-    method LockedRows {select params} {
-        set bindings {}
-        foreach key [dict get [::tpersist::db_compile $select -dialect mysql] required] {
-            dict set bindings $key [dict get $params $key]
-        }
-        dict get [::tpersist::db_execute $db $select -params $bindings -for_update true] rows
-    }
-
-    method Insert {table assignments params {conflict {}} {returning {}}} {
+    method Insert {table assignments params {conflict {}}} {
         set statement [::tpersist::db_insert [my Table $table]]
         dict set assignments tenant :tenant
         dict set params tenant $tenant
-        if {[::tpersist::db_dialect $db] ne "mysql" || ($conflict eq "" && $returning eq "")} {
+        if {$conflict eq "" || [::tpersist::db_dialect $db] ne "mysql"} {
             if {$conflict ne ""} {set statement [::tpersist::db_on_conflict $statement $conflict {}]}
-            return [my Write $statement $assignments $params $returning]
+            return [my Write $statement $assignments $params]
         }
         ::tpersist::db_transaction $db {
             try {
-                my Write $statement $assignments $params {}
+                my Write $statement $assignments $params
             } trap {TDBC CONSTRAINT_VIOLATION 23000 MYSQL 1062} {message options} {
-                if {$conflict ne ""} {
-                    set select [::tpersist::db_select [my Table $table] -columns id]
-                    foreach col $conflict {
-                        set select [::tpersist::db_where $select [::tpersist::db_eq [::tpersist::db_col $col] \
-                            [::tpersist::db_expr [dict get $assignments $col]]]]
-                    }
-                    if {[llength [my LockedRows $select $params]]} {return {}}
+                # Only the declared business key makes an insert idempotent.
+                # A collision on another key or outside our snapshot propagates.
+                set select [::tpersist::db_select [my Table $table] -columns id]
+                foreach col $conflict {
+                    set value [::tpersist::db_expr [dict get $assignments $col]]
+                    set select [::tpersist::db_where $select [::tpersist::db_eq [::tpersist::db_col $col] $value]]
                 }
+                set required [dict get [::tpersist::db_compile $select -dialect mysql] required]
+                set result [::tpersist::db_execute $db $select -params [dict filter $params key {*}$required]]
+                if {[llength [dict get $result rows]]} {return 0}
                 return -options $options $message
             }
-            if {$returning eq ""} {return {}}
-            set select [::tpersist::db_select [my Table $table] -expr $returning]
-            set select [::tpersist::db_where $select [::tpersist::db_eq [::tpersist::db_col id] \
-                [::tpersist::db_expr [dict get $assignments id]]]]
-            my LockedRows $select $params
         }
     }
 

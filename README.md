@@ -15,7 +15,7 @@ set billing [::ttrek::web::payments::mount $router -user $users -store [dict get
     -config $config -secret_config $secrets]
 ```
 
-Run `initdb` once during deployment. Mount before a catch-all route. Each worker owns its service and borrows its database connection. Destroy the service before releasing the account store. Set `-prefix` to change the default `/billing`.
+Run `initdb` during deployment before starting workers. On an existing database it adds revision counters to accounts and orders and preserves existing text columns and their values. On MySQL 8, provision the billing database with the `utf8mb4_0900_bin` collation so identifiers compare exactly. Mount before a catch-all route. Each worker owns its service and borrows its database connection. Destroy the service before releasing the account store. Set `-prefix` to change the default `/billing`.
 
 | Configuration | Behavior |
 | --- | --- |
@@ -109,6 +109,6 @@ ttrek install -y -registry ../private-ttrek-registry -add-pubreg
 make test
 ```
 
-The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.
+The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. To include the concurrent debit test, set `WEB_PAYMENTS_TEST_MYSQL` to the TDBC connection options for a disposable MySQL database. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.
 
 See the [safe interpreter payments command reference](docs/ttrek-web-payments.md) for generated app handlers.

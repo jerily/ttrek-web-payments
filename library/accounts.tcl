@@ -72,15 +72,15 @@ oo::define ::ttrek::web::payments::Service {
             id [::ttrek::web::payments::new_id credit] now [clock seconds]]
         ::tpersist::db_transaction $db {
             set inserted [my Insert wp_ledger {id :id account :account reference :reference delta :delta created_at :now} \
-                $params {tenant reference} {id}]
-            if {$inserted eq {}} {
+                $params {tenant reference}]
+            if {!$inserted} {
                 set old [lindex [my Select wp_ledger {account,delta} {reference=:reference} \
                     [dict filter $params key reference]] 0]
                 if {[dict get $old account] ne $account || [dict get $old delta] != -$quantity} {
                     ::ttrek::web::payments::fail 409 "Usage ID already belongs to a different debit."
                 }
             } elseif {[my Update wp_accounts {balance balance+:delta} {id=:account AND balance+:delta>=0} \
-                [dict filter $params key delta account] {id}] eq {}} {
+                [dict filter $params key delta account] {id} account] eq {}} {
                 ::ttrek::web::payments::fail 409 "Insufficient credits."
             }
             set balance [my balance $uid]

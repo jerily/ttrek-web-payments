@@ -44,12 +44,14 @@
           "default": 0
         },
         "consent": {
-          "type": "text",
+          "type": "varchar",
+          "length": 64,
           "not_null": true,
           "default": ""
         },
         "offer": {
-          "type": "text",
+          "type": "varchar",
+          "length": 128,
           "not_null": true,
           "default": ""
         },
@@ -60,7 +62,8 @@
           "default": ""
         },
         "notice": {
-          "type": "text",
+          "type": "varchar",
+          "length": 1024,
           "not_null": true,
           "default": ""
         },
@@ -72,6 +75,11 @@
         "customer_tag": {
           "type": "varchar",
           "length": 255
+        },
+        "revision": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
         }
       },
       "indexes": [
@@ -196,12 +204,14 @@
           "length": 255
         },
         "consent": {
-          "type": "text",
+          "type": "varchar",
+          "length": 64,
           "not_null": true,
           "default": ""
         },
         "method": {
-          "type": "text",
+          "type": "varchar",
+          "length": 4096,
           "not_null": true,
           "default": ""
         },
@@ -220,9 +230,15 @@
           "default": 0
         },
         "claim": {
-          "type": "text",
+          "type": "varchar",
+          "length": 64,
           "not_null": true,
           "default": ""
+        },
+        "revision": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
         }
       },
       "indexes": [

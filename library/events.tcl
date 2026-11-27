@@ -10,11 +10,11 @@ oo::define ::ttrek::web::payments::Service {
             amount [dict get $terms credits] id [::ttrek::web::payments::new_id credit] now [clock seconds]]
         if {[dict get $params amount]>0} {
             set saved [my Insert wp_ledger {id :id account :account reference :reference delta :amount created_at :now} \
-                [dict remove $params job] {tenant reference} id]
-            if {$saved ne {}} {
+                [dict remove $params job] {tenant reference}]
+            if {$saved} {
                 set account [dict get $params account]
                 set totals [lindex [my Update wp_accounts {balance balance+:amount} {id=:account} \
-                    [dict create amount [dict get $params amount] account $account] {balance,minimum,reload_id}] 0]
+                    [dict create amount [dict get $params amount] account $account] {balance,minimum,reload_id} account] 0]
                 if {[dict get $totals balance] >= [dict get $totals minimum]} {
                     my Update wp_accounts {armed 1} {id=:account} [dict create account $account]
                 } elseif {[dict get $totals reload_id] eq [dict get $params job]} {
@@ -67,8 +67,8 @@ oo::define ::ttrek::web::payments::Service {
         set params [dict create id [::ttrek::web::payments::new_id receipt] event [dict get $event id] \
             type $type now [clock seconds] account [dict get $account id] order [dict getdef $object metadata web_payments_order ""]]
         ::tpersist::db_transaction $db {
-            if {[my Insert wp_events {id :id external_id :event event_type :type received_at :now} \
-                [dict filter $params key id event type now] {tenant external_id} {id}] eq {}} {return}
+            if {![my Insert wp_events {id :id external_id :event event_type :type received_at :now} \
+                [dict filter $params key id event type now] {tenant external_id}]} {return}
             set resources {subscription subscriptions invoice invoices payment_intent payment_intents
                 charge charges payment_method payment_methods}
             if {[dict exists $resources $name]} {
