@@ -2,7 +2,8 @@
 {% block body %}
 {% include "assets.html.jinja" %}
 <div class="web-payments">
-  <header><h1>Billing</h1><a href="{{ prefix }}/save-method">Save a payment method</a></header>
+  <header><h1>Billing</h1>{% if not history_only %}<a href="{{ prefix }}/save-method">Save a payment method</a>{% endif %}</header>
+  {% if not history_only %}
   <section><h2>Credit balance</h2><p class="total">{{ balance }} credits</p>
     {% if offers %}<ul>{% for offer in offers %}<li><a href="{{ prefix }}/checkout/{{ offer.key }}">{{ offer.name }}</a>
       <span>{{ offer.price }}{% if offer.credits != "0" %} · {{ offer.credits }} credits{% endif %}</span></li>{% endfor %}</ul>{% endif %}
@@ -27,13 +28,14 @@
     </form>
     {% elif automatic %}<p>Automatic reload requires a saved card and an available credit pack.</p>{% endif %}
   </section>{% endif %}
+  {% endif %}
   {% for section in sections %}
   <section><h2>{{ section.name }}</h2>
     {% if section.cached %}<p>Stripe is unavailable. Showing saved records.</p>{% endif %}
     {% if section.rows %}<ul>
       {% for row in section.rows %}<li>
         <div><strong>{{ row.label }}</strong> <span>{{ row.status }}</span><br>{{ row.detail }}</div><time>{{ row.created }}</time>
-        {% if section.resource == "subscriptions" and row.status != "canceled" and row.status != "incomplete_expired" %}
+        {% if not history_only and section.resource == "subscriptions" and row.status != "canceled" and row.status != "incomplete_expired" %}
         <form class="actions" action="{{ prefix }}/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="subscription" value="{{ row.id }}">
           {% if period_end and row.ending == "0" %}<button name="mode" value="period_end">Cancel at period end</button>{% endif %}

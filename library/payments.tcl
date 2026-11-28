@@ -216,6 +216,15 @@ oo::class create ::ttrek::web::payments::Service {
         }
     }
 
+    # A storefront with its own checkout can mount the authenticated history page.
+    method install_history {router} {
+        if {$users eq ""} {error "-user is required for a billing page"}
+        foreach path [list $prefix $prefix/] {
+            $router add GET $path [list ::ttrek::web::payments::dispatch [self] billing_history] -strict true
+        }
+        $router add GET $prefix/assets/:file [list ::ttrek::web::payments::dispatch [self] asset] -strict true
+    }
+
     # Attach the package's routes to the host router.
     method install {router} {
         if {$users eq ""} {error "-user is required for a web mount"}
