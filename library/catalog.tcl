@@ -27,7 +27,7 @@ proc ::ttrek::web::payments::price_offer {resource price product} {
 
 # Load the configured Stripe-shaped catalog and reject ambiguous or broken references.
 proc ::ttrek::web::payments::read_catalog {file} {
-    set json [::ttrek::web::user::read_text $file]
+    set json [::ttrek::web::core::read_text $file]
     lassign [::tjson::json_to_typed $json] type tree
     if {$type ne "M" || [lindex [dict get $tree products] 0] ne "L"} {error "expected a products array"}
     set products {}

@@ -27,7 +27,7 @@ proc ::ttrek::web::payments::prepare_templates {{settings {}}} {
     if {![string is boolean -strict $validate]} {error "validate_templates must be a boolean"}
     set available {}
     foreach name {page.html.jinja assets.html.jinja billing.html.jinja checkout.html.jinja} {
-        dict set available $name [::ttrek::web::user::read_text [file join $root templates $name]]
+        dict set available $name [::ttrek::web::core::read_text [file join $root templates $name]]
     }
     set available [dict merge $available [dict getdef $settings templates {}]]
     set master [dict getdef $settings master_template {}]
@@ -40,7 +40,7 @@ proc ::ttrek::web::payments::prepare_templates {{settings {}}} {
 
 # Issue a same-site redirect after a billing mutation or Stripe return.
 proc ::ttrek::web::payments::redirect {prefix} {
-    set r [::ttrek::web::user::response 303 {}]
+    set r [::ttrek::web::core::response 303 {}]
     dict set r headers location $prefix
     return $r
 }
@@ -63,7 +63,7 @@ oo::define ::ttrek::web::payments::Service {
         } else {
             set html [::jinja2::render [dict get $templates $name] $json -templates $templates -path $name]
         }
-        set result [::ttrek::web::user::response 200 $html]
+        set result [::ttrek::web::core::response 200 $html]
         dict set result headers content-security-policy [join {
             {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
             {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
@@ -109,7 +109,7 @@ oo::define ::ttrek::web::payments::Service {
         set account [my Account $uid]
         set query {}
         if {[dict getdef $request queryString ""] ne ""} {
-            set query [::ttrek::web::user::form [dict create headers {content-type application/x-www-form-urlencoded} \
+            set query [::ttrek::web::core::form [dict create headers {content-type application/x-www-form-urlencoded} \
                 body [dict get $request queryString]] 4096]
         }
         set offers {}
@@ -174,7 +174,7 @@ oo::define ::ttrek::web::payments::Service {
             set file [dict get $path file]
             set types {checkout.js application/javascript billing.css text/css}
             if {![dict exists $types $file]} {::ttrek::web::payments::fail 404 "Asset not found."}
-            return [::ttrek::web::user::response 200 [::ttrek::web::user::read_text [file join $::ttrek::web::payments::root assets $file]] [dict get $types $file]]
+            return [::ttrek::web::core::response 200 [::ttrek::web::core::read_text [file join $::ttrek::web::payments::root assets $file]] [dict get $types $file]]
         }
         if {$action eq "webhook"} {
             if {[dict exists $request rawBody]} {
@@ -182,8 +182,8 @@ oo::define ::ttrek::web::payments::Service {
             } elseif {[dict getdef $request isBase64Encoded 0]} {
                 if {[catch {binary decode base64 -strict [dict get $request body]} bytes]} {::ttrek::web::payments::fail 400 "Invalid request body."}
             } else {set bytes [encoding convertto utf-8 [dict getdef $request body ""]]}
-            my webhook $bytes [::ttrek::web::user::header $request stripe-signature]
-            return [::ttrek::web::user::response 200 OK text/plain]
+            my webhook $bytes [::ttrek::web::core::header $request stripe-signature]
+            return [::ttrek::web::core::response 200 OK text/plain]
         }
         if {$action eq "return"} {return [::ttrek::web::payments::redirect $prefix]}
         set user [::ttrek::web::user::current_user $users $request $context]
@@ -198,7 +198,7 @@ oo::define ::ttrek::web::payments::Service {
                 setup {return [my CheckoutPage $uid $csrf [my checkout $uid]]}
             }
         }
-        set form [::ttrek::web::user::form $request 8192]
+        set form [::ttrek::web::core::form $request 8192]
         if {![::ttrek::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
             ::ttrek::web::payments::fail 403 "Invalid CSRF token."
         }
@@ -206,7 +206,7 @@ oo::define ::ttrek::web::payments::Service {
         switch -- $action {
             submit - recover {
                 if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
-                return [::ttrek::web::user::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]
+                return [::ttrek::web::core::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]
             }
             cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}
             preferences {
@@ -228,14 +228,14 @@ proc ::ttrek::web::payments::dispatch {service action request context path} {
     try {
         $service handle $action $request $context $path
     } trap {WEB PAYMENTS} {message opts} {
-        ::ttrek::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
-    } trap {WEB USER} {message opts} {
-        ::ttrek::web::user::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+        ::ttrek::web::core::response [lindex [dict get $opts -errorcode] 2] $message text/plain
+    } trap {WEB CORE} {message opts} - trap {WEB USER} {message opts} {
+        ::ttrek::web::core::response [lindex [dict get $opts -errorcode] 2] $message text/plain
     } trap {STRIPE WEBHOOK} {} {
-        ::ttrek::web::user::response 400 "Invalid webhook delivery." text/plain
+        ::ttrek::web::core::response 400 "Invalid webhook delivery." text/plain
     } trap {STRIPE HTTP 404} {} {
-        ::ttrek::web::user::response 404 "Billing item unavailable." text/plain
+        ::ttrek::web::core::response 404 "Billing item unavailable." text/plain
     } trap {STRIPE} {} {
-        ::ttrek::web::user::response 502 "Stripe could not complete this request." text/plain
+        ::ttrek::web::core::response 502 "Stripe could not complete this request." text/plain
     }
 }
