@@ -105,7 +105,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Render scoped billing history, catalog offers, and the account's reload settings.
-    method BillingPage {uid csrf request} {
+    method BillingPage {uid csrf request {historyOnly false}} {
         set account [my Account $uid]
         set query {}
         if {[dict getdef $request queryString ""] ne ""} {
@@ -114,22 +114,24 @@ oo::define ::ttrek::web::payments::Service {
         }
         set offers {}
         set packs {}
-        try {
-            set catalog [my catalog]
-        } trap {STRIPE} {message opts} {
-            set codes [dict get $opts -errorcode]
-            if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $opts $message}
-            set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
-        }
-        foreach offer [dict values $catalog] {
-            set terms [::ttrek::web::payments::quote $offer]
-            set label [::ttrek::web::payments::money [dict get $offer amount] [dict get $offer currency]]
-            if {[dict get $offer interval] ne ""} {append label " every [dict get $offer count] [dict get $offer interval](s)"}
-            set row [dict create key [dict get $offer key] name [dict get $offer name] price $label credits [dict get $offer credits]]
-            lappend offers [::ttrek::web::payments::strings $row]
-            if {[dict get $offer credits]>0} {
-                dict set row tag [::ttrek::web::payments::quote_tag $terms]
-                lappend packs [::ttrek::web::payments::strings $row]
+        if {!$historyOnly} {
+            try {
+                set catalog [my catalog]
+            } trap {STRIPE} {message opts} {
+                set codes [dict get $opts -errorcode]
+                if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $opts $message}
+                set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
+            }
+            foreach offer [dict values $catalog] {
+                set terms [::ttrek::web::payments::quote $offer]
+                set label [::ttrek::web::payments::money [dict get $offer amount] [dict get $offer currency]]
+                if {[dict get $offer interval] ne ""} {append label " every [dict get $offer count] [dict get $offer interval](s)"}
+                set row [dict create key [dict get $offer key] name [dict get $offer name] price $label credits [dict get $offer credits]]
+                lappend offers [::ttrek::web::payments::strings $row]
+                if {[dict get $offer credits]>0} {
+                    dict set row tag [::ttrek::web::payments::quote_tag $terms]
+                    lappend packs [::ttrek::web::payments::strings $row]
+                }
             }
         }
         set sections {}
@@ -145,6 +147,10 @@ oo::define ::ttrek::web::payments::Service {
             }
             lappend sections [list M [dict create name [list S $name] resource [list S $resource] rows [list L $rows] \
                 next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
+        }
+        if {$historyOnly} {
+            return [my page billing [dict create title {S Billing} prefix [list S $prefix] history_only {BOOL 1} \
+                sections [list L $sections]] $uid]
         }
         set pending [lindex [my Select wp_orders {status} {id=:id AND account=:account} \
             [dict create id [dict get $account reload_id] account [dict get $account id]]] 0]
@@ -192,6 +198,7 @@ oo::define ::ttrek::web::payments::Service {
         if {[dict get $request method] eq "GET"} {
             set csrf [::ttrek::web::user::csrf $users issue $request $context {}]
             switch -- $action {
+                billing_history {return [my BillingPage $uid $csrf $request true]}
                 billing - billing_slash {return [my BillingPage $uid $csrf $request]}
                 checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]]]}
                 order {return [my CheckoutPage $uid $csrf [my reserved_order $uid [dict get $path id]]]}
