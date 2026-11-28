@@ -4,11 +4,11 @@ package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require tpersist 0.1.12
-package require ttrek-web-core 0.2.0
+package require ttrek-web-core 0.2.3
 package require topenapi 0.2
-package require ttrek-web-user 1.0
+package require ttrek-web-user 2.0.0
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.10
+package require -exact ttrek-web-payments::manifest 0.1.11
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -64,7 +64,7 @@ oo::class create ::ttrek::web::payments::Service {
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
-        set operations [::ttrek::web::user::read_operations [file join $::ttrek::web::payments::root schemas operations.json] {}]
+        set operations [::ttrek::web::core::read_operations [file join $::ttrek::web::payments::root schemas operations.json] {}]
         set options [::ttrek::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
         set store [dict get $options -store]
         set db [dict get $store -connection]
@@ -245,4 +245,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.10
+package provide ttrek-web-payments 0.1.11
