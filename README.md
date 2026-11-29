@@ -136,3 +136,7 @@ make test
 The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. To include the concurrent debit test, set `WEB_PAYMENTS_TEST_MYSQL` to the TDBC connection options for a disposable MySQL database. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.
 
 See the [safe interpreter payments command reference](https://github.com/jerily/ttrek.ai/blob/main/docs/payments.md) for generated app handlers.
+
+### Standalone checkout submission and recovery
+
+When the standalone host grants a handler access to a buyer’s order, `payments checkout_submit $checkoutId` submits that checkout and returns its payment flow. During reconciliation, `payments checkout_recover $checkoutId $cancel` reads the provider status and can request cancellation when `$cancel` is true. Each operation requires its own route or worker grant and the checkout bound to that buyer and order.
