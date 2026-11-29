@@ -76,9 +76,9 @@ A signed-in application can call `payments group_status relay_desk`. Its `state`
 
 ## Billing references
 
-Billing displays a nine-digit account number and distinct references for each payment, charge and subscription, formatted as `#123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
+Billing displays a nine-digit account support number, formatted as `#123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
 
-Trusted support tooling can call `$service support_lookup #123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account and resource, plus the Stripe ID for a transaction or subscription. An unknown reference returns an empty dictionary.
+Trusted support tooling can call `$service support_lookup #123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account. An unknown reference returns an empty dictionary.
 
 ## One-time payments for a host order
 
