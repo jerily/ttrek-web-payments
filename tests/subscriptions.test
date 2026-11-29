@@ -129,13 +129,13 @@ test subscription-event-retry {a signed subscription event binds an interrupted 
         status {S incomplete} metadata $meta]
     set event [signed_delivery $data evt_group customer.subscription.created]
     $service webhook {*}$event
-    set reference [dict get [lindex [dict get [$service history $uid subscriptions] rows] 0] support]
+    set row [lindex [dict get [$service history $uid subscriptions] rows] 0]
     $service webhook {*}$event
-    list [dict get [stored orders $order] remote] [dict get [$service support_lookup $reference] stripe_id] \
+    list [dict get [stored orders $order] remote] [dict get $row id] [dict exists $row support] \
         [llength [fixture_rows wp_support_ids id]] [dict get [$service submit $uid $order] mode] [$stripe count subscriptions create]
-} -cleanup stop -match glob -result {sub_test* sub_test* 2 payment 1}
+} -cleanup stop -match glob -result {sub_test* sub_test* 0 1 payment 1}
 
-test billing-support-history {live and offline views agree on the method actually used and each stable support number} -setup {
+test billing-support-history {live and offline views agree on the method actually used and show only the billing account number} -setup {
     start_http
     $stripe existing cus_history
     $service link_customer $uid cus_history
@@ -152,11 +152,12 @@ test billing-support-history {live and offline views agree on the method actuall
     set mapping [lmap num $numbers {dict get [$service support_lookup $num] resource}]
     $stripe behavior offline
     set cached [dict get [browse GET /billing] body]
-    list [lsort -unique $mapping] [llength [lsort -unique $numbers]] \
+    set mappings [::tpersist::db_execute $httpDb [::tpersist::db_select wp_support_ids -expr id]]
+    list [lsort -unique $mapping] [llength $numbers] [llength [dict get $mappings rows]] \
         [expr {$numbers eq [regexp -all -inline {#[0-9]{3}-[0-9]{3}-[0-9]{3}} $cached]}] \
         [regexp -all {Visa •••• 1234} $cached] [string match {*Field service · USD 29.00/month*} $cached] \
         [string match {*Showing saved records*} $cached]
-} -cleanup stop_http -result {{account charges payment_intents subscriptions} 4 1 2 1 1}
+} -cleanup stop_http -result {account 1 1 1 2 1 1}
 
 proc active_membership {offer} {
     global service uid stripe

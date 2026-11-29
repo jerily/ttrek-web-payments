@@ -136,13 +136,8 @@ oo::define ::ttrek::web::payments::Service {
         set mapping [lindex [my Select wp_support_ids subject {id=:id} [dict create id $id]] 0]
         if {$mapping eq {}} {return {}}
         set subject [dict get $mapping subject]
-        if {[string match pacct_* $subject]} {return [dict create resource account account $subject]}
-        lassign $subject resource tag
-        set row [lindex [my Select wp_billing {account,resource,summary} {resource=:resource AND external_id=:tag} \
-            [dict create resource $resource tag $tag]] 0]
-        if {$row eq {}} {return {}}
-        set summary [my Unseal [list billing [dict get $row account] [dict get $row resource] $tag] [dict get $row summary]]
-        return [dict replace [dict remove $row summary] stripe_id [dict get $summary id]]
+        if {![string match pacct_* $subject]} {return {}}
+        return [dict create resource account account $subject]
     }
 
     # Fetch product names for prices without nicknames. List expansions have a depth limit.
@@ -200,9 +195,6 @@ oo::define ::ttrek::web::payments::Service {
         }
         set summary [::ttrek::web::payments::summary $resource $object]
         set tag [my Tag $resource [dict get $object id]]
-        if {$resource in {subscriptions charges payment_intents}} {
-            dict set summary support [my SupportLabel [list $resource $tag]]
-        }
         set context [list billing $owner $resource $tag]
         set params [dict create account $owner resource $resource external $tag id [::ttrek::web::payments::new_id bill] \
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
@@ -245,7 +237,8 @@ oo::define ::ttrek::web::payments::Service {
         set rows {}
         foreach r [my Select wp_billing {summary,external_id} {account=:account AND resource=:resource} \
             $params {created_at DESC,id DESC} 10] {
-            lappend rows [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
+            set summary [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
+            lappend rows [dict remove $summary support]
         }
         return [dict create rows $rows next "" cached 1]
     }
