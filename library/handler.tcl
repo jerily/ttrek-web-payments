@@ -47,4 +47,4 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
 }
 
-package provide ttrek-web-payments::handler 1.0
+package provide ttrek-web-payments::handler 1.1

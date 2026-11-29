@@ -7,4 +7,4 @@ package ifneeded ttrek-web-payments::manifest 0.1.11 [list apply {{dir} {
     package provide ttrek-web-payments::manifest 0.1.11
 }} $dir]
 
-package ifneeded ttrek-web-payments::handler 1.0 [list source [file join $dir library handler.tcl]]
+package ifneeded ttrek-web-payments::handler 1.1 [list source [file join $dir library handler.tcl]]
