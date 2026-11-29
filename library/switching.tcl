@@ -145,7 +145,7 @@ oo::define ::ttrek::web::payments::Service {
         }
         set fields [list {items[0][id]} [dict get $item id] {items[0][price]} [dict get $offer id] \
             {items[0][quantity]} [dict getdef $item quantity 1] {metadata[web_payments_change]} $id \
-            billing_cycle_anchor now proration_behavior always_invoice payment_behavior error_if_incomplete]
+            {billing_cycle_anchor[type]} now proration_behavior always_invoice payment_behavior error_if_incomplete]
         try {
             set updated [$stripe subscriptions update $sid -params $fields -idempotency_key $id]
         } trap {STRIPE HTTP 400} {message options} {

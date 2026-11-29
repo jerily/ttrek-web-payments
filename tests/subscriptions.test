@@ -201,9 +201,9 @@ test switch-immediate {the default invoices the change on the same item and supp
     list [dict get $noCsrf statusCode] [dict get $wrong statusCode] [dict get $foreign -errorcode] \
         [dict get $denied statusCode] $unchanged [dict get $annual statusCode] [dict get $stale statusCode] \
         [expr {[dict get $params {items[0][id]}] eq [dict get $original id]}] [dict get $params {items[0][quantity]}] \
-        [dict get $params proration_behavior] [dict get $params payment_behavior] [dict get $month statusCode] \
+        [dict get $params {billing_cycle_anchor[type]}] [dict exists $params billing_cycle_anchor] [dict get $params proration_behavior] [dict get $params payment_behavior] [dict get $month statusCode] \
         [dict get $again statusCode] [$stripe count subscriptions create]
-} -cleanup stop_http -result {403 409 {WEB PAYMENTS 404} 402 price_monthly 303 409 1 3 always_invoice error_if_incomplete 303 303 1}
+} -cleanup stop_http -result {403 409 {WEB PAYMENTS 404} 402 price_monthly 303 409 1 3 now 0 always_invoice error_if_incomplete 303 303 1}
 
 test switch-disabled {the mount setting blocks both forms and direct requests} -setup {
     start_http {subscription_switch_mode disabled}
