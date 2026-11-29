@@ -331,6 +331,7 @@ test debit-mysql-snapshot {a competing debit can be retried after its transactio
 } -result {10 7 {TDBC CONSTRAINT_VIOLATION 23000 MYSQL 1062} 7}
 
 source [file join $root tests http.test]
+source [file join $root tests subscriptions.test]
 set failures $::tcltest::numTests(Failed)
 ::tcltest::cleanupTests
 exit [expr {$failures>0}]

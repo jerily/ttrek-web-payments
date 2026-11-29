@@ -1,0 +1,315 @@
+proc publish_group {service} {
+    $service create_offer admin monthly_team Monthly 2900 usd month desk
+    $service create_offer admin annual_team Annual 29000 usd year desk
+}
+
+test subscription-group-race {independent checkouts both see an empty Stripe page and only one creates} -setup {
+    set path [::tcltest::makeFile {} group.sqlite3]
+    start {catalog_file {}} $path
+    set conn [::tpersist::db_connect -database $path -autobegin 0]
+    set other [::ttrek::web::payments::prepare_mount -store [dict create -connection $conn -tenant shop] \
+        -config $mountConfig -secret_config $keys]
+    # Both connections share the same simulated remote Stripe account.
+    set stripeProxy [namespace ensemble create -command ::groupRaceStripe \
+        -map [dict create prices [list $stripe prices] subscriptions [list $stripe subscriptions] \
+            customers [list $stripe customers] destroy [list rename ::groupRaceStripe {}]]]
+    use_fixture $other $stripeProxy
+    publish_group $service
+    set month [dict get [$service checkout $uid monthly_team] id]
+    set year [dict get [$other checkout $uid annual_team] id]
+} -body {
+    $stripe during [list $other submit $uid $year]
+    catch {$service submit $uid $month} message options
+    set pending [$service group_status $uid desk]
+    set sub [dict get [stored orders $year] remote]
+    set replay [$other submit $uid $year]
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $sub] status active]
+    set second [$service checkout other monthly_team]
+    $service submit other [dict get $second id]
+    list [dict get $options -errorcode] [dict get $pending state] [dict get $pending checkout_url] \
+        [dict get $replay mode] [dict get [$service group_status $uid desk] state] [$stripe count subscriptions create]
+} -cleanup {
+    $other destroy
+    ::tpersist::db_disconnect $conn
+    stop
+    ::tcltest::removeFile group.sqlite3
+} -match glob -result {{WEB PAYMENTS 409} pending /billing/orders/checkout_* payment occupied 2}
+
+test subscription-file-group {a file group blocks both duplicate cadences and leaves one-time credit purchases available} -setup start -body {
+    set order [dict get [$service checkout $uid monthly] id]
+    $service submit $uid $order
+    set errors {}
+    foreach key {annual monthly} {
+        catch {$service checkout $uid $key} msg opts
+        lappend errors [dict get $opts -errorcode]
+    }
+    set pack [$service checkout $uid credits-100]
+    list $errors [dict get [$service submit $uid [dict get $pack id]] mode]
+} -cleanup stop -result {{{WEB PAYMENTS 409} {WEB PAYMENTS 409}} payment}
+
+test subscription-group-retry {recover a lost successful create and switch only after Stripe expires it} -setup {
+    start {catalog_file {}}
+    publish_group $service
+    set month [dict get [$service checkout $uid monthly_team] id]
+    set year [dict get [$service checkout $uid annual_team] id]
+} -body {
+    $stripe behavior timeout
+    catch {$service submit $uid $month} message uncertain
+    catch {$service submit $uid $year} message blocked
+    set step [$service submit $uid $month]
+    set id [dict get [stored orders $month] remote]
+    set occupied {}
+    foreach status {trialing active past_due unpaid paused} {
+        $stripe put subscriptions [dict replace [$stripe get subscriptions $id] status $status]
+        lappend occupied [dict get [$service group_status $uid desk] state]
+    }
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $id] status incomplete_expired]
+    $service submit $uid $year
+    list [dict get $uncertain -errorcode] [dict get $blocked -errorcode] [dict get $step mode] $occupied \
+        [$stripe count subscriptions create] [llength [fixture_rows wp_subscription_groups id]]
+} -cleanup stop -result {{STRIPE TRANSPORT} {WEB PAYMENTS 409} payment {occupied occupied occupied occupied occupied} 2 1}
+
+test subscription-external-group {walk past the first 100 records and recognize price metadata without an order} -setup {
+    start {catalog_file {}}
+    publish_group $service
+    $stripe existing cus_external
+    $service link_customer $uid cus_external
+} -body {
+    for {set i 0} {$i < 100} {incr i} {
+        $stripe put subscriptions [dict create id sub_$i customer cus_external status canceled]
+    }
+    set item [dict create price {id price_external metadata {subscription_group desk}}]
+    set sub [dict create id sub_external customer cus_external status past_due items [dict create data [list $item]]]
+    $stripe put subscriptions $sub
+    set one [dict get [$service group_status $uid desk] state]
+    catch {$service checkout $uid monthly_team} msg options
+    $stripe put subscriptions [dict replace $sub id sub_external2]
+    list $one [dict get $options -errorcode] [dict get [$service group_status $uid desk] state] [$stripe count subscriptions create]
+} -cleanup stop -result {occupied {WEB PAYMENTS 409} conflict 0}
+
+test subscription-keep {signed-in cancellation, undo, repeat click and expiry on the same subscription} -setup {
+    start_http {catalog_file {}}
+    publish_group $service
+    set order [dict get [$service checkout $uid annual_team] id]
+    $service submit $uid $order
+    set id [dict get [lindex [dict get [$service history $uid subscriptions] rows] 0] id]
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $id] status active]
+} -body {
+    set form [dict create csrf $csrf subscription $id mode period_end]
+    browse POST /billing/cancel $form
+    set ending [dict get [browse GET /billing] body]
+    set state [dict get [$service group_status $uid desk] state]
+    set keep [dict replace $form mode keep]
+    catch {$service cancel another_buyer $id keep} msg foreign
+    set denied [browse POST /billing/cancel [dict replace $keep csrf bad]]
+    set first [browse POST /billing/cancel $keep]
+    browse POST /billing/cancel $keep
+    set changes [$stripe count subscriptions update]
+    set renewed [dict get [browse GET /billing] body]
+    browse POST /billing/cancel $form
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $id] cancel_at [expr {[clock seconds]-1}]]
+    set stale [browse POST /billing/cancel $keep]
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $id] status canceled]
+    list $state [string match {*Keep subscription*} $ending] [string match {*Annual · USD 290.00/year*} $ending] \
+        [dict get $foreign -errorcode] [dict get $denied statusCode] [dict get $first statusCode] $changes \
+        [string match {*Keep subscription*} $renewed] [dict get $stale statusCode] [dict get [$service group_status $uid desk] state]
+} -cleanup stop_http -result {occupied 1 1 {WEB PAYMENTS 404} 403 303 2 0 409 available}
+
+test subscription-event-retry {a signed subscription event binds an interrupted order and allocates one reference} -setup {
+    start {catalog_file {}}
+    publish_group $service
+    set order [dict get [$service checkout $uid monthly_team] id]
+    $stripe behavior timeout
+    catch {$service submit $uid $order}
+} -body {
+    set customer [dict get [$stripe create_params $order] customer]
+    set sub [lindex [dict get [$stripe subscriptions list -params [list customer $customer limit 1]] data] 0]
+    set meta [::ttrek::web::payments::strings [dict get $sub metadata]]
+    set data [dict create object {S subscription} id [list S [dict get $sub id]] customer [list S $customer] \
+        status {S incomplete} metadata $meta]
+    set event [signed_delivery $data evt_group customer.subscription.created]
+    $service webhook {*}$event
+    set reference [dict get [lindex [dict get [$service history $uid subscriptions] rows] 0] support]
+    $service webhook {*}$event
+    list [dict get [stored orders $order] remote] [dict get [$service support_lookup $reference] stripe_id] \
+        [llength [fixture_rows wp_support_ids id]] [dict get [$service submit $uid $order] mode] [$stripe count subscriptions create]
+} -cleanup stop -match glob -result {sub_test* sub_test* 2 payment 1}
+
+test billing-support-history {live and offline views agree on the method actually used and each stable support number} -setup {
+    start_http
+    $stripe existing cus_history
+    $service link_customer $uid cus_history
+    set charge [dict create id ch_history customer cus_history amount 2900 currency usd status succeeded \
+        payment_method_details {type card card {brand visa last4 1234}}]
+    $stripe put charges $charge
+    $stripe put payment_intents [dict create id pi_history customer cus_history amount 2900 currency usd status succeeded latest_charge ch_history]
+    $stripe put products {id prod_service name {Field service}}
+    set price {id price_history product prod_service unit_amount 2900 currency usd recurring {interval month}}
+    $stripe put subscriptions [dict create id sub_history customer cus_history status active items [dict create data [list [dict create price $price]]]]
+} -body {
+    set live [dict get [browse GET /billing] body]
+    set numbers [regexp -all -inline {#[1-9][0-9]{2}-[0-9]{3}-[0-9]{3}} $live]
+    set mapping [lmap num $numbers {dict get [$service support_lookup $num] resource}]
+    $stripe behavior offline
+    set cached [dict get [browse GET /billing] body]
+    list [lsort -unique $mapping] [llength [lsort -unique $numbers]] \
+        [expr {$numbers eq [regexp -all -inline {#[0-9]{3}-[0-9]{3}-[0-9]{3}} $cached]}] \
+        [regexp -all {Visa •••• 1234} $cached] [string match {*Field service · USD 29.00/month*} $cached] \
+        [string match {*Showing saved records*} $cached]
+} -cleanup stop_http -result {{account charges payment_intents subscriptions} 4 1 2 1 1}
+
+proc active_membership {offer} {
+    global service uid stripe
+    set order [dict get [$service checkout $uid $offer] id]
+    $service submit $uid $order
+    set id [dict get [lindex [dict get [$service history $uid subscriptions] rows] 0] id]
+    $stripe put subscriptions [dict replace [$stripe get subscriptions $id] status active]
+    return $id
+}
+
+proc switch_form {sid key} {
+    global csrf
+    set html [dict get [browse GET /billing] body]
+    set pattern [format {name="offer" value="%s"><input type="hidden" name="quote" value="([0-9a-f]+)"} $key]
+    if {![regexp $pattern $html -> quote]} {error "Missing switch form for $key: $html"}
+    return [dict create csrf $csrf subscription $sid offer $key quote $quote]
+}
+
+test switch-immediate {the default invoices the change on the same item and supports switching back} -setup {
+    start_http
+    set id [active_membership monthly]
+    set original [lindex [dict get [$stripe get subscriptions $id] items data] 0]
+    dict set original quantity 3
+    set sub [$stripe get subscriptions $id]
+    dict set sub items data [list $original]
+    $stripe put subscriptions $sub
+} -body {
+    set form [switch_form $id annual]
+    set noCsrf [browse POST /billing/switch [dict replace $form csrf bad]]
+    set wrong [browse POST /billing/switch [dict replace $form offer credits-100]]
+    catch {$service switch_plan stranger $id annual [dict get $form quote]} msg foreign
+    $stripe behavior decline
+    set denied [browse POST /billing/switch $form]
+    set unchanged [dict get [lindex [dict get [$stripe get subscriptions $id] items data] 0] price id]
+    $stripe behavior success
+    set annual [browse POST /billing/switch $form]
+    set stale [browse POST /billing/switch $form]
+    set sub [$stripe get subscriptions $id]
+    set params [$stripe create_params [dict get $sub metadata web_payments_change]]
+    set month [browse POST /billing/switch [switch_form $id monthly]]
+    set again [browse POST /billing/switch [switch_form $id annual]]
+    list [dict get $noCsrf statusCode] [dict get $wrong statusCode] [dict get $foreign -errorcode] \
+        [dict get $denied statusCode] $unchanged [dict get $annual statusCode] [dict get $stale statusCode] \
+        [expr {[dict get $params {items[0][id]}] eq [dict get $original id]}] [dict get $params {items[0][quantity]}] \
+        [dict get $params proration_behavior] [dict get $params payment_behavior] [dict get $month statusCode] \
+        [dict get $again statusCode] [$stripe count subscriptions create]
+} -cleanup stop_http -result {403 409 {WEB PAYMENTS 404} 402 price_monthly 303 409 1 3 always_invoice error_if_incomplete 303 303 1}
+
+test switch-disabled {the mount setting blocks both forms and direct requests} -setup {
+    start_http {subscription_switch_mode disabled}
+    set id [active_membership monthly]
+} -body {
+    set html [dict get [browse GET /billing] body]
+    set response [browse POST /billing/switch [dict create csrf $csrf subscription $id offer annual quote [string repeat a 64]]]
+    list [string match {*action="/billing/switch"*} $html] [dict get $response statusCode] [$stripe count subscriptions update]
+} -cleanup stop_http -result {0 403 0}
+
+foreach {current target} {monthly annual annual monthly} {
+    test switch-renewal-$current {renewal preserves the current price, retries lost responses, and cancels cleanly} -setup {
+        start_http {subscription_switch_mode next_renewal}
+        set id [active_membership $current]
+    } -body {
+        set form [switch_form $id $target]
+        $stripe behavior schedule_create_timeout
+        set lostCreate [browse POST /billing/switch $form]
+        $stripe behavior schedule_update_timeout
+        set lostUpdate [browse POST /billing/switch [switch_form $id $target]]
+        set result [browse POST /billing/switch [switch_form $id $target]]
+        set sub [$stripe get subscriptions $id]
+        set schedule [$stripe get subscription_schedules [dict get $sub schedule]]
+        set params [$stripe create_params [dict get $schedule metadata web_payments_change]_phases]
+        set item [lindex [dict get $sub items data] 0]
+        set billing [dict get [browse GET /billing] body]
+        set cancel [browse POST /billing/cancel [dict create csrf $csrf subscription $id mode period_end]]
+        set keep [browse POST /billing/cancel [dict create csrf $csrf subscription $id mode keep]]
+        set rescheduled [browse POST /billing/switch [switch_form $id $target]]
+        list [dict get $rescheduled statusCode] [dict get $lostCreate statusCode] [dict get $lostUpdate statusCode] [dict get $result statusCode] \
+            [expr {[dict get $item price id] eq "price_$current"}] [expr {[dict get $params {phases[0][items][0][price]}] eq "price_$current"}] \
+            [expr {[dict get $params {phases[1][items][0][price]}] eq "price_$target"}] \
+            [expr {[dict get $params {phases[0][end_date]}] == [dict get $item current_period_end] &&
+                [dict get $params {phases[1][start_date]}] == [dict get $item current_period_end]}] \
+            [dict get $params end_behavior] [string match {*Scheduled plan change to *} $billing] \
+            [string match {*action="/billing/switch"*} $billing] [dict get $cancel statusCode] [dict get $keep statusCode] \
+            [$stripe count subscription_schedules release] [$stripe count subscriptions create]
+    } -cleanup stop_http -result {303 502 502 303 1 1 1 1 release 1 0 303 303 1 1}
+}
+
+test switch-renewed {an applied renewal keeps the same subscription and can switch back for the following renewal} -setup {
+    start_http {subscription_switch_mode next_renewal}
+    set id [active_membership monthly]
+} -body {
+    browse POST /billing/switch [switch_form $id annual]
+    set sub [$stripe get subscriptions $id]
+    set schedule [$stripe get subscription_schedules [dict get $sub schedule]]
+    set params [$stripe create_params [dict get $schedule metadata web_payments_change]_phases]
+    # Apply the future phase as Stripe would at renewal, while the schedule is still attached.
+    set item [lindex [dict get $sub items data] 0]
+    dict set item price [$stripe prices retrieve [dict get $params {phases[1][items][0][price]}]]
+    dict incr item current_period_end 31536000
+    dict set sub items data [list $item]
+    dict set sub metadata web_payments_change [dict get $params {phases[1][metadata][web_payments_change]}]
+    $stripe put subscriptions $sub
+    set next [browse POST /billing/switch [switch_form $id monthly]]
+    list [dict get $next statusCode] [$stripe count subscription_schedules release] \
+        [dict get [$service group_status $uid membership] state] [$stripe count subscriptions create]
+} -cleanup stop_http -result {303 1 occupied 1}
+
+test switch-guards {pending cancellation, external schedules and ambiguous groups reject a previously displayed quote} -setup {
+    start_http
+    set id [active_membership monthly]
+    set sub [$stripe get subscriptions $id]
+    set form [switch_form $id annual]
+} -body {
+    set result {}
+    foreach update {{cancel_at_period_end 1} {schedule sched_external} {pending_update in_progress} {status past_due}} {
+        $stripe put subscriptions [dict merge $sub $update]
+        lappend result [dict get [browse POST /billing/switch $form] statusCode] \
+            [string match {*action="/billing/switch"*} [dict get [browse GET /billing] body]]
+    }
+    $stripe put subscriptions $sub
+    $stripe put subscriptions [dict replace $sub id sub_external]
+    lappend result [dict get [browse POST /billing/switch $form] statusCode] [$stripe count subscriptions update]
+} -cleanup stop_http -result {409 0 409 0 409 0 409 0 409 0}
+
+test switch-cancel-interrupted {cancellation can recover an attachment when its create response was lost} -setup {
+    start_http {subscription_switch_mode next_renewal}
+    set id [active_membership annual]
+} -body {
+    set form [switch_form $id monthly]
+    $stripe behavior schedule_create_timeout
+    browse POST /billing/switch $form
+    set cancel [browse POST /billing/cancel [dict create csrf $csrf subscription $id mode period_end]]
+    set keep [browse POST /billing/cancel [dict create csrf $csrf subscription $id mode keep]]
+    set retry [browse POST /billing/switch [switch_form $id monthly]]
+    list [dict get $cancel statusCode] [dict get $keep statusCode] [dict get $retry statusCode] \
+        [$stripe count subscription_schedules release]
+} -cleanup stop_http -result {303 303 303 1}
+
+test switch-config {package inputs publish the default and the mount rejects unknown settings} -setup start -body {
+    set spec [dict get [::ttrek::web::core::manifest ttrek-web-payments] inputs settings.subscription_switch_mode]
+    catch {::ttrek::web::payments::prepare_mount -store [dict create -tenant shop -connection $db] \
+        -config [dict replace $mountConfig subscription_switch_mode sometimes] -secret_config $keys} message
+    list [dict get $spec type] [dict get $spec default] $message
+} -cleanup stop -result {string immediate {subscription_switch_mode must be immediate, next_renewal, or disabled}}
+
+test switch-phase-terms {the renewal phase carries tax, billing, discount and item settings forward} -body {
+    set phase [dict create automatic_tax {enabled 1 liability {type self}} default_payment_method pm_saved \
+        invoice_settings {days_until_due 7 issuer {type self}} metadata {workspace one web_payments_change old} \
+        items [list [dict create metadata {seat primary} discounts {{discount di_active}} tax_rates txr_one]]]
+    set fields [::ttrek::web::payments::switch_phase 1 $phase price_annual 3]
+    list [dict get $fields {phases[1][automatic_tax][enabled]}] [dict get $fields {phases[1][invoice_settings][days_until_due]}] \
+        [dict get $fields {phases[1][default_payment_method]}] [dict get $fields {phases[1][metadata][workspace]}] \
+        [dict exists $fields {phases[1][metadata][web_payments_change]}] [dict get $fields {phases[1][items][0][metadata][seat]}] \
+        [dict get $fields {phases[1][items][0][discounts][0][discount]}] [dict get $fields {phases[1][items][0][tax_rates][]}] \
+        [dict get $fields {phases[1][items][0][price]}] [dict get $fields {phases[1][items][0][quantity]}]
+} -result {true 7 pm_saved one 0 primary di_active txr_one price_annual 3}

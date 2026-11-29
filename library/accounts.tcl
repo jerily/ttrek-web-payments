@@ -6,8 +6,12 @@ oo::define ::ttrek::web::payments::Service {
         set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
         if {$row ne {}} {return [my OpenAccount $row]}
         dict set params id [::ttrek::web::payments::new_id pacct]
-        my Insert wp_accounts {id :id uid :uid} $params {tenant uid}
-        return [my OpenAccount [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]]
+        ::tpersist::db_transaction $db {
+            my Insert wp_accounts {id :id uid :uid} $params {tenant uid}
+            set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
+            my SupportLabel [dict get $row id]
+        }
+        return [my OpenAccount $row]
     }
 
     # Create one Stripe customer per local account using a durably reserved idempotency key.

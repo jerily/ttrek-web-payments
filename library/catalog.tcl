@@ -21,7 +21,11 @@ proc ::ttrek::web::payments::price_offer {resource price product} {
         ($interval eq "" && $amount == 0) || ![regexp {^[a-z]{3}$} $currency] ||
         ![regexp {^(0|[1-9][0-9]{0,8})$} $credits] || ($interval ne "" && $credits != 0)} {return {}}
     if {![regexp {^[A-Za-z0-9_-]{1,128}$} $key]} {error "invalid catalog lookup key"}
-    return [dict create key $key resource $resource id $id product [dict get $product id] \
+    set group [dict getdef $price metadata subscription_group {}]
+    if {$group ne {} && ($interval eq {} || ![regexp {^[A-Za-z0-9_-]{1,128}$} $group])} {
+        error "Invalid subscription group on price $id"
+    }
+    return [dict create subscription_group $group key $key resource $resource id $id product [dict get $product id] \
         name [dict get $product name] amount $amount currency $currency interval $interval count $count credits $credits]
 }
 
@@ -62,6 +66,7 @@ proc ::ttrek::web::payments::read_catalog {file} {
 proc ::ttrek::web::payments::quote {offer} {
     set terms {}
     foreach key {resource id product amount currency interval count credits} {dict set terms $key [dict get $offer $key]}
+    if {[dict getdef $offer subscription_group {}] ne {}} {dict set terms subscription_group [dict get $offer subscription_group]}
     return $terms
 }
 
@@ -97,8 +102,8 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # A single Stripe request creates both objects. Concurrent identical requests share its key.
-    method create_offer {uid key nickname amount currency {interval {}}} {
-        ::ttrek::web::payments::validate_offer $key $nickname $amount $currency $interval
+    method create_offer {uid key nickname amount currency {interval {}} {group {}}} {
+        ::ttrek::web::payments::validate_offer $key $nickname $amount $currency $interval $group
         if {[dict get $config catalog_file] ne {}} {
             ::ttrek::web::payments::fail 409 "This mount uses a file catalog."
         }
@@ -108,7 +113,7 @@ oo::define ::ttrek::web::payments::Service {
             set offer [::ttrek::web::payments::price_offer prices $price [dict get $price product]]
             if {$offer eq {} || [dict get $offer key] ne $key || [dict get $offer amount] ne $amount ||
                 [dict get $offer currency] ne $currency || [dict get $offer interval] ne $interval ||
-                [dict get $offer count] != 1 || [dict get $offer credits] != 0 ||
+                [dict get $offer subscription_group] ne $group || [dict get $offer count] != 1 || [dict get $offer credits] != 0 ||
                 [dict getdef $price nickname {}] ni [list {} $nickname]} {
                 ::ttrek::web::payments::fail 409 "An offer with different terms already uses this lookup key."
             }
@@ -116,6 +121,7 @@ oo::define ::ttrek::web::payments::Service {
             set fields [list lookup_key $key nickname $nickname {product_data[name]} $nickname \
                 unit_amount $amount currency $currency {expand[]} product]
             if {$interval ne {}} {dict set fields {recurring[interval]} $interval}
+            if {$group ne {}} {dict set fields {metadata[subscription_group]} $group}
             set token [::ttrek::web::payments::quote_tag [list create_offer $tenant $fields]]
             set price [$stripe prices create -params $fields -idempotency_key $token]
         }
@@ -136,6 +142,7 @@ oo::define ::ttrek::web::payments::Service {
             set resource [dict get $offer resource]
             set price [$stripe $resource retrieve [dict get $offer id] -params {{expand[]} product}]
             dict set price metadata credits [dict get $offer credits]
+            dict set price metadata subscription_group [dict get $offer subscription_group]
             set remote [::ttrek::web::payments::price_offer $resource $price [dict get $price product]]
             if {$remote eq {} || [::ttrek::web::payments::quote $remote] ne $terms} {
                 ::ttrek::web::payments::fail 409 "Price changed or unavailable. Review the current offer."

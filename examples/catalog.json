@@ -1,11 +1,13 @@
 {
   "products": [
     {"id": "prod_credits", "name": "100 credits"},
-    {"id": "prod_membership", "name": "Monthly membership"}
+    {"id": "prod_membership", "name": "Monthly membership"},
+    {"id": "prod_annual", "name": "Annual membership"}
   ],
   "prices": [
     {"id": "price_credits", "lookup_key": "credits-100", "product": "prod_credits", "currency": "usd", "unit_amount": 1000, "metadata": {"credits": 100}},
-    {"id": "price_monthly", "lookup_key": "monthly", "product": "prod_membership", "currency": "usd", "unit_amount": 2500, "recurring": {"interval": "month"}}
+    {"id": "price_monthly", "lookup_key": "monthly", "product": "prod_membership", "currency": "usd", "unit_amount": 2500, "recurring": {"interval": "month"}, "metadata": {"subscription_group": "membership"}},
+    {"id": "price_annual", "lookup_key": "annual", "product": "prod_annual", "currency": "usd", "unit_amount": 25000, "recurring": {"interval": "year"}, "metadata": {"subscription_group": "membership"}}
   ],
   "plans": []
 }

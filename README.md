@@ -25,6 +25,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 | `allowed_payment_methods` | Defaults to `{card google_pay apple_pay}`. Include `card` and either or both wallets. Use `{card}` for card entry alone with the default Link setting. Stripe displays enabled wallets when eligible. |
 | `disable_stripe_link` | Defaults to true. Set to false to let Stripe offer Link to eligible customers in the Payment Element. |
 | `catalog_file` | Reads the JSON catalog at mount time. Without a file, offers come from active Stripe prices and their products. |
+| `subscription_switch_mode` | `immediate` (default), `next_renewal`, or `disabled` for customer changes within a subscription group. |
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
 | `use_stripe_customer_session` | Defaults to `false`. Checkout lists eligible saved cards from the buyer’s local billing records. Set to `true` to use Stripe’s Payment Element saved-card picker. |
@@ -57,6 +58,27 @@ set billing [::ttrek::web::payments::mount $router -prefix /pay -user $users \
 Payment pages supply `view`, `prefix`, `signed_in`, and `permissions` to the layout. Use the billing `prefix` for payment actions and the account mount URL for account navigation. The same options apply to `prepare_mount`. A storefront rendering its own authenticated checkout can call `$service page checkout $typedFields $uid` on a service prepared with `-user`.
 
 The [example catalog](examples/catalog.json) uses Stripe product, price, and legacy plan IDs. Replace them with IDs from the configured Stripe account and mode. Give each offer a unique `lookup_key` or use its provider ID. Prices use integer minor units. One-time credit packs specify `metadata.credits`. Legacy entries in `plans` use `amount` and `interval`. Checkout supports fixed per-unit offers.
+
+## Exclusive subscription groups
+
+Assign the same `metadata.subscription_group` to recurring offers that share a limit of one subscription per billing account. For example, publish two cadences from a catalog administrator POST:
+
+```tcl
+payments create_offer desk_monthly Monthly 2900 usd month relay_desk
+payments create_offer desk_annual Annual 29000 usd year relay_desk
+```
+
+File catalogs put `subscription_group` in each recurring price’s `metadata` object. Opening a checkout reserves nothing. Submission claims the group in the database before sending the idempotent Stripe request. A pending checkout can be continued through Billing. Active, trialing, paused, past-due and unpaid subscriptions hold the group. A cancellation scheduled for period end holds it until Stripe reports cancellation. **Keep subscription** turns renewal back on during that period. Once a subscription ends or its initial payment expires, either cadence is available again.
+
+The mount setting `subscription_switch_mode` controls price changes on active, single-item subscriptions within a group. Its default, `immediate`, replaces the existing item and invoices the prorated change. If payment cannot complete, the subscription keeps its current price. Set `next_renewal` to schedule a change at the end of the paid period, or `disabled` to turn switching off. Billing shows the scheduled plan and effective date. Canceling the subscription also removes its scheduled plan change. A subscription marked to end must be kept before its plan can be changed.
+
+A signed-in application can call `payments group_status relay_desk`. Its `state` is `available`, `pending` (with an owned `checkout_url`), `occupied`, `conflict` or `unavailable`. Checkout verifies Stripe across all customer subscription pages, including subscriptions created outside the application. If multiple subscriptions already occupy the group, Billing shows a conflict for support to resolve.
+
+## Billing references
+
+Billing displays a nine-digit account number and distinct references for each payment, charge and subscription, formatted as `#123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
+
+Trusted support tooling can call `$service support_lookup #123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account and resource, plus the Stripe ID for a transaction or subscription. An unknown reference returns an empty dictionary.
 
 ## One-time payments for a host order
 

@@ -30,6 +30,8 @@ oo::class create TestStripe {
     # Return a fixture object, including metadata used to sign webhook snapshots.
     method get {resource id} {dict get $objects $resource $id}
 
+    method put {resource object} {dict set objects $resource [dict get $object id] $object}
+
     method create_params {key} {lindex [dict get $replay $key] 0}
 
     # Seed an existing customer that predates the application billing package.
@@ -55,9 +57,11 @@ oo::class create TestStripe {
             set credit [dict create id price_credits lookup_key credits-100 product {id prod_credits name {100 credits}} \
                 currency usd unit_amount $amount metadata {credits 100} active 1]
             set monthly [dict create id price_monthly lookup_key monthly product {id prod_membership name {Monthly membership}} \
-                currency usd unit_amount 2500 recurring {interval month} active 1]
+                currency usd unit_amount 2500 recurring {interval month} metadata {subscription_group membership} active 1]
+            set annual [dict replace $monthly id price_annual lookup_key annual product {id prod_annual name {Annual membership}} \
+                unit_amount 25000 recurring {interval year}]
             if {$action eq "list"} {
-                set prices [list $credit $monthly {*}[dict values [dict getdef $objects prices {}]]]
+                set prices [list $credit $monthly $annual {*}[dict values [dict getdef $objects prices {}]]]
                 if {[dict exists $params {lookup_keys[]}]} {
                     set prices [lmap price $prices {
                         if {[dict get $price lookup_key] ne [dict get $params {lookup_keys[]}]} continue
@@ -66,8 +70,10 @@ oo::class create TestStripe {
                 }
                 return [dict create data $prices has_more 0]
             }
+            if {[dict exists $objects prices $id]} {return [dict get $objects prices $id]}
             if {$id eq "price_credits"} {return $credit}
             if {$id eq "price_monthly"} {return $monthly}
+            if {$id eq "price_annual"} {return $annual}
             error "unknown price"
         }
         if {$action eq "list"} {
@@ -75,14 +81,47 @@ oo::class create TestStripe {
             foreach obj [dict values [dict getdef $objects $resource {}]] {
                 if {[dict get $obj customer] eq [dict get $params customer]} {lappend data $obj}
             }
-            return [dict create has_more 0 data $data]
+            if {$behaviour eq "offline"} {return -code error -errorcode {STRIPE TRANSPORT} offline}
+            if {$resource eq "subscriptions" && $hook ne {}} {set cmd $hook; set hook {}; {*}$cmd}
+            if {[dict exists $params starting_after]} {
+                set ids [lmap item $data {dict get $item id}]
+                set data [lrange $data [expr {1+[lsearch -exact $ids [dict get $params starting_after]]}] end]
+            }
+            set limit [dict get $params limit]
+            return [dict create has_more [expr {[llength $data] > $limit}] data [lrange $data 0 $limit-1]]
         }
         if {$action eq "retrieve_payment_method"} {
             return [dict get $objects payment_methods [lindex $ids 1]]
         }
         if {$action eq "retrieve"} {return [dict get $objects $resource $id]}
+        if {$resource eq "subscription_schedules" && $action in {update release}} {
+            set sub [dict get $objects $resource $id subscription]
+            if {$action eq "release"} {
+                dict set objects subscriptions $sub schedule {}
+                dict set objects $resource $id status released
+            } else {
+                set key [dict get $args -idempotency_key]
+                dict set replay $key [list $params $id]
+                dict set objects $resource $id metadata web_payments_change [dict get $params {metadata[web_payments_change]}]
+                if {$behaviour eq "schedule_update_timeout"} {
+                    set behaviour success
+                    return -code error -errorcode {STRIPE TRANSPORT} "lost schedule update response"
+                }
+            }
+            return [dict get $objects $resource $id]
+        }
+        if {$resource eq "subscriptions" && $action eq "update" && [dict exists $params {items[0][id]}]} {
+            if {$behaviour eq "decline"} {return -code error -errorcode {STRIPE HTTP 402} declined}
+            set item [lindex [dict get $objects subscriptions $id items data] 0]
+            if {[dict get $item id] ne [dict get $params {items[0][id]}]} {error "unknown subscription item"}
+            set price [my prices retrieve [dict get $params {items[0][price]}]]
+            dict set objects subscriptions $id items data [list [dict replace $item price $price quantity [dict get $params {items[0][quantity]}]]]
+            dict set objects subscriptions $id metadata web_payments_change [dict get $args -idempotency_key]
+            dict set replay [dict get $args -idempotency_key] [list $params $id]
+            return [dict get $objects subscriptions $id]
+        }
         if {($resource eq "subscriptions" && $action in {update cancel}) || ($resource eq "payment_intents" && $action eq "cancel")} {
-            if {$action eq "update"} {dict set objects $resource $id cancel_at_period_end 1} \
+            if {$action eq "update"} {dict set objects $resource $id cancel_at_period_end [expr {!![dict get $params cancel_at_period_end]}]} \
             else {dict set objects $resource $id status canceled}
             return [dict get $objects $resource $id]
         }
@@ -93,13 +132,14 @@ oo::class create TestStripe {
             if {$previous ne $params} {error "idempotency key reused with different parameters"}
             return [dict get $objects $resource $identifier]
         }
-        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub prices price} $resource]
+        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub subscription_schedules sched prices price} $resource]
         set id [format {%s_test%d} $prefix [incr serial]]
         set object [dict create id $id customer [dict getdef $params customer ""] created [clock seconds]]
         switch -- $resource {
             prices {
                 set object [dict create id $id active true product [dict create id prod_$serial name [dict get $params {product_data[name]}]]]
-                foreach key {lookup_key nickname currency unit_amount} {dict set object $key [dict get $params $key]}
+                foreach attr {lookup_key nickname currency unit_amount} {dict set object $attr [dict get $params $attr]}
+                if {[dict exists $params {metadata[subscription_group]}]} {dict set object metadata subscription_group [dict get $params {metadata[subscription_group]}]}
                 if {[dict exists $params {recurring[interval]}]} {dict set object recurring interval [dict get $params {recurring[interval]}]}
             }
             payment_intents {
@@ -121,13 +161,34 @@ oo::class create TestStripe {
                 dict set object status requires_payment_method
                 dict set object client_secret secret_$id
             }
+            subscription_schedules {
+                set sub [dict get $params from_subscription]
+                if {[dict getdef $objects subscriptions $sub schedule {}] ne {}} {error "subscription already has schedule"}
+                set item [lindex [dict get $objects subscriptions $sub items data] 0]
+                set phase [dict create start_date [clock seconds] end_date [dict get $item current_period_end] \
+                    items [list [dict create price [dict get $item price id] quantity [dict get $item quantity]]]]
+                set object [dict create id $id subscription $sub status active phases [list $phase]]
+                dict set objects subscriptions $sub schedule $id
+            }
             subscriptions {
+                set price [my prices retrieve [dict get $params {items[0][price]}]]
+                dict set object items data [list [dict create id si_$serial quantity 1 price $price current_period_end [expr {[clock seconds]+2592000}]]]
+                dict set object metadata web_payments_order [dict get $params {metadata[web_payments_order]}]
+                if {[dict exists $params {metadata[subscription_group]}]} {dict set object metadata subscription_group [dict get $params {metadata[subscription_group]}]}
                 dict set object status incomplete
                 dict set object latest_invoice confirmation_secret client_secret secret_$id
             }
         }
         dict set replay $key [list $params $id]
         dict set objects $resource $id $object
+        if {$resource eq "subscription_schedules" && $behaviour eq "schedule_create_timeout"} {
+            set behaviour success
+            return -code error -errorcode {STRIPE TRANSPORT} "lost schedule create response"
+        }
+        if {$resource eq "subscriptions" && $behaviour eq "timeout"} {
+            set behaviour success
+            return -code error -errorcode {STRIPE TRANSPORT} "uncertain response"
+        }
         if {$resource eq "payment_intents" && [dict exists $params off_session]} {
             if {$hook ne {}} {set cmd $hook; set hook {}; {*}$cmd}
             if {$behaviour eq "timeout"} {

@@ -87,6 +87,8 @@ oo::define ::ttrek::web::payments::Service {
                     && [dict get $order status] ne "paid"} {
                     my ReloadResponse $order $object
                 }
+            } elseif {$name eq "subscription" && $kind eq "subscription"} {
+                my BindRemote [dict get $order id] [dict get $object id]
             } elseif {$name eq "setup_intent" && $kind eq "setup" && $type eq "setup_intent.succeeded"} {
                 my BindRemote [dict get $order id] [dict get $object id]
                 my SyncIntentCard $account $customer $object
