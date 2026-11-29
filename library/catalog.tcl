@@ -96,6 +96,32 @@ oo::define ::ttrek::web::payments::Service {
         }
     }
 
+    # A single Stripe request creates both objects. Concurrent identical requests share its key.
+    method create_offer {uid key nickname amount currency {interval {}}} {
+        ::ttrek::web::payments::validate_offer $key $nickname $amount $currency $interval
+        if {[dict get $config catalog_file] ne {}} {
+            ::ttrek::web::payments::fail 409 "This mount uses a file catalog."
+        }
+        set page [$stripe prices list -params [list {lookup_keys[]} $key {expand[]} data.product limit 1]]
+        if {[llength [dict get $page data]]} {
+            set price [lindex [dict get $page data] 0]
+            set offer [::ttrek::web::payments::price_offer prices $price [dict get $price product]]
+            if {$offer eq {} || [dict get $offer key] ne $key || [dict get $offer amount] ne $amount ||
+                [dict get $offer currency] ne $currency || [dict get $offer interval] ne $interval ||
+                [dict get $offer count] != 1 || [dict get $offer credits] != 0 ||
+                [dict getdef $price nickname {}] ni [list {} $nickname]} {
+                ::ttrek::web::payments::fail 409 "An offer with different terms already uses this lookup key."
+            }
+        } else {
+            set fields [list lookup_key $key nickname $nickname {product_data[name]} $nickname \
+                unit_amount $amount currency $currency {expand[]} product]
+            if {$interval ne {}} {dict set fields {recurring[interval]} $interval}
+            set token [::ttrek::web::payments::quote_tag [list create_offer $tenant $fields]]
+            set price [$stripe prices create -params $fields -idempotency_key $token]
+        }
+        return [dict create product_id [dict get $price product id] price_id [dict get $price id] lookup_key $key]
+    }
+
     # Resolve the offer by its server-controlled catalog key.
     method Offer {key} {
         set offers [my catalog]
