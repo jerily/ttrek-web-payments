@@ -4,11 +4,11 @@ package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require tpersist 0.1.12
-package require ttrek-web-core 0.2.3
+package require ttrek-web-core 0.2.6
 package require topenapi 0.2
-package require ttrek-web-user 2.0.0
+package require ttrek-web-user 2.0.1
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.13
+package require -exact ttrek-web-payments::manifest 0.1.14
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -59,7 +59,7 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-package require ttrek-web-payments::handler 1.2
+package require ttrek-web-payments::handler 1.3
 
 oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
@@ -259,4 +259,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.13
+package provide ttrek-web-payments 0.1.14

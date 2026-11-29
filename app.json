@@ -2,9 +2,11 @@
   "format": "ttrek-web-app/1",
   "package": "ttrek-web-payments",
   "summary": "Manage customer billing and credit reloads.",
+  "safeInterp": {
+    "command": "payments",
+    "target": "::ttrek::web::payments::safe_interp_payments"
+  },
   "mount": {
-    "safeInterpCommand": "payments",
-    "safeInterpTarget": "::ttrek::web::payments::safe_interp_payments",
     "command": "::ttrek::web::payments::mount",
     "prefix": {
       "option": "-prefix",

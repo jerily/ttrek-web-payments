@@ -34,6 +34,20 @@ test handler-version {a co-installed legacy handler cannot shadow catalog suppor
     }
 } -cleanup {interp delete $child} -result ::ttrek::web::payments::validate_offer
 
+test standalone-checkout-actions {each checkout operation requires its own route grant} -body {
+    package require ttrek-web-payments::handler 1.3
+    set checkout checkout_000000000000000000000000001
+    set target ::ttrek::web::payments::safe_interp_payments
+    set policy {access true checkout_actions checkout_submit}
+    set flow [$target /billing {expr true} $policy list checkout_submit $checkout]
+    catch {$target /billing {expr true} $policy list checkout_recover $checkout true} msg denied
+    catch {$target /billing {expr true} true list checkout_submit $checkout} msg hosted
+    dict set policy checkout_actions checkout_recover
+    catch {$target /billing {expr true} $policy list checkout_recover $checkout maybe} msg invalid
+    list $flow [$target /billing {expr true} $policy list checkout_recover $checkout false] \
+        [dict get $denied -errorcode] [dict get $hosted -errorcode] [dict get $invalid -errorcode]
+} -result {{checkout_submit checkout_000000000000000000000000001} {checkout_recover checkout_000000000000000000000000001 false} {TTREK DATA 403} {TTREK DATA 403} {TTREK DATA 422}}
+
 test create-offer {sandbox creates and reuses a checkout-ready price and rejects mismatched terms} -setup {
     start {catalog_file {}}
     set child [interp create -safe]
