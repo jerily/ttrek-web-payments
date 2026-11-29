@@ -59,6 +59,8 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
+package require ttrek-web-payments::handler 1.0
+
 oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
 

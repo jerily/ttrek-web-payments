@@ -51,12 +51,21 @@ oo::class create TestStripe {
         }
         set params [dict getdef $args -params {}]
         set id [lindex $ids 0]
-        if {$resource eq "prices"} {
+        if {$resource eq "prices" && $action ne "create"} {
             set credit [dict create id price_credits lookup_key credits-100 product {id prod_credits name {100 credits}} \
                 currency usd unit_amount $amount metadata {credits 100} active 1]
             set monthly [dict create id price_monthly lookup_key monthly product {id prod_membership name {Monthly membership}} \
                 currency usd unit_amount 2500 recurring {interval month} active 1]
-            if {$action eq "list"} {return [dict create data [list $credit $monthly] has_more 0]}
+            if {$action eq "list"} {
+                set prices [list $credit $monthly {*}[dict values [dict getdef $objects prices {}]]]
+                if {[dict exists $params {lookup_keys[]}]} {
+                    set prices [lmap price $prices {
+                        if {[dict get $price lookup_key] ne [dict get $params {lookup_keys[]}]} continue
+                        set price
+                    }]
+                }
+                return [dict create data $prices has_more 0]
+            }
             if {$id eq "price_credits"} {return $credit}
             if {$id eq "price_monthly"} {return $monthly}
             error "unknown price"
@@ -84,10 +93,15 @@ oo::class create TestStripe {
             if {$previous ne $params} {error "idempotency key reused with different parameters"}
             return [dict get $objects $resource $identifier]
         }
-        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub} $resource]
+        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub prices price} $resource]
         set id [format {%s_test%d} $prefix [incr serial]]
         set object [dict create id $id customer [dict getdef $params customer ""] created [clock seconds]]
         switch -- $resource {
+            prices {
+                set object [dict create id $id active true product [dict create id prod_$serial name [dict get $params {product_data[name]}]]]
+                foreach key {lookup_key nickname currency unit_amount} {dict set object $key [dict get $params $key]}
+                if {[dict exists $params {recurring[interval]}]} {dict set object recurring interval [dict get $params {recurring[interval]}]}
+            }
             payment_intents {
                 dict set object livemode 0
                 dict set object object payment_intent

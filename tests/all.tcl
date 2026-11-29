@@ -22,6 +22,30 @@ test catalog-1 {file and live catalog normalize to the same offers and legacy pl
     } finally {$live destroy}
 } -cleanup stop -result {1 123 year}
 
+test create-offer {sandbox creates and reuses a checkout-ready price and rejects mismatched terms} -setup {
+    start {catalog_file {}}
+    set child [interp create -safe]
+    set backend [list apply {{service uid op args} {$service $op $uid {*}$args}} $service $uid]
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /pay {expr true} catalog_admin $backend
+} -body {
+    set created [$child eval {payments create_offer plan {Repair plan} 1305 usd month}]
+    set retry [$child eval {payments create_offer plan {Repair plan} 1305 usd month}]
+    set once [$child eval {payments create_offer single {Single ticket} 500 usd}]
+    set order [$service checkout $uid plan]
+    catch {$child eval {payments create_offer plan {Repair plan} 1400 usd month}} message conflict
+    catch {$child eval {payments create_offer other Invalid 1.50 usd}} message invalid
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /pay {expr true} true $backend
+    catch {$child eval {payments create_offer forbidden Bad 100 usd}} message denied
+    list [dict get $created checkout_url] [expr {$created eq $retry}] [dict get $created product_id] \
+        [dict get $created price_id] [dict get $once lookup_key] [dict exists $order id] [$stripe count prices create] \
+        [dict get $conflict -errorcode] [dict get $invalid -errorcode] [dict get $denied -errorcode]
+} -cleanup {interp delete $child; stop} -result {/pay/checkout/plan 1 prod_1 price_test1 single 1 2 {WEB PAYMENTS 409} {TTREK DATA 422} {TTREK DATA 403}}
+
+test create-file-offer {file catalogs refuse provider writes} -setup start -body {
+    catch {$service create_offer $uid example Example 100 usd} message options
+    list [dict get $options -errorcode] [$stripe count prices create]
+} -cleanup stop -result {{WEB PAYMENTS 409} 0}
+
 test checkout-1 {GET creates local KSUIDs and duplicate Submit recovers the same authenticated object} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
     set setup [dict get [$service checkout $uid] id]

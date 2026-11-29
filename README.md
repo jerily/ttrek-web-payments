@@ -113,4 +113,4 @@ make test
 
 The Tcl suite exercises real sessions, CSRF, persistence and webhook signatures. To include the concurrent debit test, set `WEB_PAYMENTS_TEST_MYSQL` to the TDBC connection options for a disposable MySQL database. Browser flow tests use Node’s built-in test runner and a Stripe.js fixture.
 
-See the [safe interpreter payments command reference](docs/ttrek-web-payments.md) for generated app handlers.
+See the [safe interpreter payments command reference](https://github.com/jerily/ttrek.ai/blob/main/docs/payments.md) for generated app handlers.

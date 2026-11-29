@@ -17,8 +17,6 @@ install:
 	install -m 644 templates/*.jinja "$(PACKAGE_DIR)/templates/"
 	install -m 644 schemas/*.json "$(PACKAGE_DIR)/schemas/"
 	install -m 644 sql/*.json "$(PACKAGE_DIR)/sql/"
-	install -d "$(PACKAGE_DIR)/docs"
-	install -m 644 docs/*.md "$(PACKAGE_DIR)/docs/"
 	install -m 644 app.json "$(PACKAGE_DIR)/"
 
 test:
