@@ -22,6 +22,18 @@ test catalog-1 {file and live catalog normalize to the same offers and legacy pl
     } finally {$live destroy}
 } -cleanup stop -result {1 123 year}
 
+test handler-version {a co-installed legacy handler cannot shadow catalog support} -setup {
+    set child [interp create]
+    $child eval [list set dir $root]
+    $child eval [list source [file join $root pkgIndex.tcl]]
+    $child eval {package ifneeded ttrek-web-payments::handler 1.0 {package provide ttrek-web-payments::handler 1.0}}
+} -body {
+    $child eval {
+        package require ttrek-web-payments::handler 1.0
+        info commands ::ttrek::web::payments::validate_offer
+    }
+} -cleanup {interp delete $child} -result ::ttrek::web::payments::validate_offer
+
 test create-offer {sandbox creates and reuses a checkout-ready price and rejects mismatched terms} -setup {
     start {catalog_file {}}
     set child [interp create -safe]
