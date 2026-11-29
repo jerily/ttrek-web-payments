@@ -30,6 +30,19 @@
       }
     }
   },
+  "switch": {
+    "requestBody": {"required": true, "content": {"application/x-www-form-urlencoded": {"schema": {
+      "type": "object",
+      "properties": {
+        "csrf": {"type": "string", "minLength": 1},
+        "subscription": {"type": "string", "minLength": 1},
+        "offer": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+        "quote": {"type": "string", "pattern": "^[0-9a-f]{32,128}$"}
+      },
+      "required": ["csrf", "subscription", "offer", "quote"],
+      "additionalProperties": false
+    }}}}
+  },
   "cancel": {
     "requestBody": {
       "required": true,
@@ -50,6 +63,7 @@
                 "type": "string",
                 "enum": [
                   "period_end",
+                  "keep",
                   "immediate"
                 ]
               }

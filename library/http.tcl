@@ -112,6 +112,10 @@ oo::define ::ttrek::web::payments::Service {
             set query [::ttrek::web::core::form [dict create headers {content-type application/x-www-form-urlencoded} \
                 body [dict get $request queryString]] 4096]
         }
+        set accountLabel [my SupportLabel [dict get $account id]]
+        set groups {}
+        set switches {}
+        set scheduled {}
         set offers {}
         set packs {}
         if {!$historyOnly} {
@@ -123,6 +127,28 @@ oo::define ::ttrek::web::payments::Service {
                 set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
             }
             foreach offer [dict values $catalog] {
+                set group [dict get $offer subscription_group]
+                if {$group ne {}} {
+                    if {![dict exists $groups $group]} {
+                        set state [my BillingGroup $account $group]
+                        if {[dict get $state state] eq "occupied"} {
+                            set sub [dict get $state subscription]
+                            set change [my AttachedChange $sub]
+                            dict set state attached $change
+                            if {[dict getdef $change confirmed 0] && [dict getdef $sub metadata web_payments_change {}] ne [dict get $change id]} {
+                                dict set scheduled [dict get $sub id] "[dict get $change label] on [::ttrek::web::payments::day [dict get $change effective]] UTC"
+                            }
+                        }
+                        dict set groups $group $state
+                    }
+                    set state [dict get $groups $group]
+                    if {[dict get $state state] eq "occupied"} {
+                        set sub [dict get $state subscription]
+                        set option [my SwitchOption $sub $offer [dict get $state attached]]
+                        if {$option ne {}} {dict lappend switches [dict get $sub id] $option}
+                    }
+                    if {[dict get $state state] ne "available"} {continue}
+                }
                 set terms [::ttrek::web::payments::quote $offer]
                 set label [::ttrek::web::payments::money [dict get $offer amount] [dict get $offer currency]]
                 if {[dict get $offer interval] ne ""} {append label " every [dict get $offer count] [dict get $offer interval](s)"}
@@ -142,14 +168,24 @@ oo::define ::ttrek::web::payments::Service {
             set data [my history $uid $resource $after]
             set rows {}
             foreach row [dict get $data rows] {
-                lappend rows [::ttrek::web::payments::strings $row]
+                if {$resource eq "subscriptions"} {
+                    set end [dict get $row end_at]
+                    dict set row can_keep [expr {[dict get $row ending] && $end ne {} && $end > [clock seconds]}]
+                }
+                set fields [lindex [::ttrek::web::payments::strings $row] 1]
+                if {$resource eq "subscriptions" && ![dict get $data cached]} {
+                    set id [dict get $row id]
+                    dict set fields switches [list L [dict getdef $switches $id {}]]
+                    dict set fields scheduled [list S [dict getdef $scheduled $id {}]]
+                }
+                lappend rows [list M $fields]
                 if {$resource eq "payment_methods" && [dict get $row type] eq "card"} {lappend cards [::ttrek::web::payments::strings $row]}
             }
             lappend sections [list M [dict create name [list S $name] resource [list S $resource] rows [list L $rows] \
                 next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
         }
         if {$historyOnly} {
-            return [my page billing [dict create title {S Billing} prefix [list S $prefix] history_only {BOOL 1} \
+            return [my page billing [dict create title {S Billing} prefix [list S $prefix] history_only {BOOL 1} account_label [list S $accountLabel] \
                 sections [list L $sections]] $uid]
         }
         set pending [lindex [my Select wp_orders {status} {id=:id AND account=:account} \
@@ -164,13 +200,20 @@ oo::define ::ttrek::web::payments::Service {
             set cost [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]
             set settings "Buy [dict get $terms credits] credits for $cost when the balance drops below [dict get $account minimum]."
         }
-        set view [dict create title {S Billing} prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
+        set groupNotices {}
+        foreach state [dict values $groups] {
+            if {[dict get $state state] in {pending conflict unavailable}} {
+                lappend groupNotices [::ttrek::web::payments::strings [dict filter $state key state checkout_url]]
+            }
+        }
+        set view [dict create account_label [list S $accountLabel] group_notices [list L $groupNotices] title {S Billing} prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
             immediate [list BOOL [expr {"immediate" in $modes}]] period_end [list BOOL [expr {"period_end" in $modes}]] \
             sections [list L $sections] offers [list L $offers] packs [list L $packs] cards [list L $cards] \
             automatic [list BOOL [dict get $config auto_reload_enabled]] enabled [list BOOL $enabled] \
             agreement [list S $settings] notice [list S [dict get $account notice]] \
             recover [list BOOL [expr {[dict getdef $pending status ""] eq "action_required"}]] \
             key [list S [dict get $config stripe_publishable_key]]]
+        dict set view switch_mode [list S [dict get $config subscription_switch_mode]]
         my page billing $view $uid
     }
 
@@ -215,6 +258,7 @@ oo::define ::ttrek::web::payments::Service {
                 if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
                 return [::ttrek::web::core::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]
             }
+            switch {my switch_plan $uid [dict get $form subscription] [dict get $form offer] [dict get $form quote]}
             cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}
             preferences {
                 if {[dict getdef $form enabled ""] eq "0"} {

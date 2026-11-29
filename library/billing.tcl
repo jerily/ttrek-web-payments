@@ -19,6 +19,46 @@ proc ::ttrek::web::payments::day {timestamp} {
     clock format $timestamp -gmt 1 -format %Y-%m-%d
 }
 
+# Format only the displayable portion of a method used for this transaction.
+proc ::ttrek::web::payments::method_label {method} {
+    set type [dict getdef $method type {}]
+    if {$type eq "card"} {
+        set brand [string totitle [dict getdef $method card brand Card]]
+        set last4 [dict getdef $method card last4 {}]
+        if {[regexp {^[0-9]{4}$} $last4]} {return "$brand •••• $last4"}
+        return $brand
+    }
+    if {$type ne {}} {return [string totitle [string map {_ " "} $type]]}
+    return "Payment method unavailable"
+}
+
+proc ::ttrek::web::payments::subscription_end {item} {
+    set end [dict getdef $item cancel_at {}]
+    if {$end eq {}} {set end [dict getdef [lindex [dict getdef $item items data {}] 0] current_period_end {}]}
+    return $end
+}
+
+proc ::ttrek::web::payments::subscription_label {items} {
+    set labels {}
+    foreach item $items {
+        set price [dict getdef $item price [dict getdef $item plan {}]]
+        set name [dict getdef $price nickname {}]
+        set product [dict getdef $price product {}]
+        if {$name eq {} && [dict exists $product name]} {set name [dict get $product name]}
+        if {$name eq {}} {set name Subscription}
+        set interval [dict getdef $price recurring interval [dict getdef $price interval {}]]
+        set amount [dict getdef $price unit_amount [dict getdef $price amount {}]]
+        if {$amount ne {} && [dict exists $price currency]} {append name " · [money $amount [dict get $price currency]]"}
+        if {$interval ne {}} {
+            set count [dict getdef $price recurring interval_count [dict getdef $price interval_count 1]]
+            append name / [expr {$count == 1 ? $interval : "$count ${interval}s"}]
+        }
+        lappend labels $name
+    }
+    if {![llength $labels]} {return Subscription}
+    return [join $labels {, }]
+}
+
 # Select the display fields for one billing row, omitting Stripe credentials and card data.
 proc ::ttrek::web::payments::summary {resource item} {
     set id [dict get $item id]
@@ -29,8 +69,8 @@ proc ::ttrek::web::payments::summary {resource item} {
     switch -- $resource {
         subscriptions {
             set ending [dict getdef $item cancel_at_period_end 0]
-            set end [dict getdef $item cancel_at ""]
-            if {$end eq ""} {set end [dict getdef [lindex [dict getdef $item items data {}] 0] current_period_end ""]}
+            set label [subscription_label [dict getdef $item items data {}]]
+            set end [subscription_end $item]
             if {$end ne ""} {
                 set detail "[expr {$ending ? "Scheduled end" : "Period ends"}] [day $end]"
             } elseif {$ending} {set detail "Scheduled to end at period end"}
@@ -41,6 +81,16 @@ proc ::ttrek::web::payments::summary {resource item} {
             set detail [money [dict get $item total] [dict get $item currency]]
         }
         charges - payment_intents {
+            set method [dict getdef $item payment_method_details {}]
+            if {$resource eq "payment_intents"} {
+                set charge [dict getdef $item latest_charge {}]
+                if {[dict exists $charge payment_method_details]} {set method [dict get $charge payment_method_details]}
+                if {$method eq {}} {
+                    set selected [dict getdef $item payment_method {}]
+                    if {[dict exists $selected type]} {set method $selected}
+                }
+            }
+            set label [method_label $method]
             set detail [money [dict get $item amount] [dict get $item currency]]
             if {[dict getdef $item amount_refunded 0]>0} {
                 append detail " (refunded [money [dict get $item amount_refunded] [dict get $item currency]])"
@@ -57,6 +107,7 @@ proc ::ttrek::web::payments::summary {resource item} {
     }
     set row [dict create id $id label $label status $status detail $detail ending $ending \
         created [day [dict getdef $item created 0]] type [dict getdef $item type ""]]
+    if {$resource eq "subscriptions"} {dict set row end_at $end}
     if {$resource eq "payment_methods"} {
         dict set row allow_redisplay [dict getdef $item allow_redisplay unspecified]
     }
@@ -64,12 +115,94 @@ proc ::ttrek::web::payments::summary {resource item} {
 }
 
 oo::define ::ttrek::web::payments::Service {
+    # The unique subject and generated primary key allocate once across concurrent reads and events.
+    method SupportLabel {subject} {
+        set params [dict create subject $subject]
+        set row [lindex [my Select wp_support_ids id {subject=:subject} $params] 0]
+        if {$row eq {}} {
+            my Insert wp_support_ids {subject :subject} $params {tenant subject}
+            set row [lindex [my Select wp_support_ids id {subject=:subject} $params] 0]
+        }
+        set number [expr {99999999 + [dict get $row id]}]
+        if {$number > 999999999} {error "Billing support number range exhausted"}
+        return [format {#%s-%s-%s} [string range $number 0 2] [string range $number 3 5] [string range $number 6 8]]
+    }
+
+    # Trusted support tooling can resolve a displayed number inside this tenant and Stripe mode.
+    method support_lookup {label} {
+        if {![regexp {^#?([1-9][0-9]{2})-?([0-9]{3})-?([0-9]{3})$} $label -> first middle last]} {return {}}
+        set number "$first$middle$last"
+        set id [expr {$number - 99999999}]
+        set mapping [lindex [my Select wp_support_ids subject {id=:id} [dict create id $id]] 0]
+        if {$mapping eq {}} {return {}}
+        set subject [dict get $mapping subject]
+        if {[string match pacct_* $subject]} {return [dict create resource account account $subject]}
+        lassign $subject resource tag
+        set row [lindex [my Select wp_billing {account,resource,summary} {resource=:resource AND external_id=:tag} \
+            [dict create resource $resource tag $tag]] 0]
+        if {$row eq {}} {return {}}
+        set summary [my Unseal [list billing [dict get $row account] [dict get $row resource] $tag] [dict get $row summary]]
+        return [dict replace [dict remove $row summary] stripe_id [dict get $summary id]]
+    }
+
+    # Fetch product names for prices without nicknames. List expansions have a depth limit.
+    method SubscriptionItems {object} {
+        set page [dict getdef $object items {}]
+        set items {}
+        while {1} {
+            foreach item [dict getdef $page data {}] {
+                set field [expr {[dict exists $item price] ? "price" : "plan"}]
+                set price [dict get $item $field]
+                set product [dict getdef $price product {}]
+                if {[dict getdef $price nickname {}] eq {} && $product ne {} && ![dict exists $product id]} {
+                    try {
+                        dict set item $field product [$stripe products retrieve $product]
+                    } trap {STRIPE HTTP 404} {} {
+                        # A removed product can still occur in subscription history.
+                        dict set item $field product {}
+                    }
+                }
+                lappend items $item
+            }
+            if {![dict getdef $page has_more 0]} {return $items}
+            set page [$stripe subscription_items list -params [list subscription [dict get $object id] \
+                limit 100 starting_after [dict get [lindex $items end] id] {expand[]} data.price.product]]
+        }
+    }
+
     # Persist only a tenant-bound encrypted projection of a Stripe object.
     method SaveSummary {account resource object {seen {}}} {
         if {$seen eq ""} {set seen [clock seconds]}
         set owner [dict get $account id]
+        if {$resource eq "subscriptions"} {
+            dict set object items data [my SubscriptionItems $object]
+        }
+        if {$resource eq "payment_intents"} {
+            set charge [dict getdef $object latest_charge {}]
+            if {$charge ne {} && ![dict exists $charge id]} {
+                set charge [$stripe charges retrieve $charge]
+                if {[dict get $charge customer] ne [dict get $object customer]} {error "Stripe customer mismatch"}
+                dict set object latest_charge $charge
+            }
+            set method [dict getdef $object payment_method {}]
+            if {$charge eq {} && $method ne {} && ![dict exists $method id]} {
+                try {
+                    set selected [$stripe payment_methods retrieve $method]
+                    set owner [dict getdef $selected customer {}]
+                    if {[dict get $selected id] ne $method || ($owner ne {} && $owner ne [dict get $object customer])} {
+                        error "Stripe payment method mismatch"
+                    }
+                    dict set object payment_method $selected
+                } trap {STRIPE HTTP 404} {} {
+                    dict unset object payment_method
+                }
+            }
+        }
         set summary [::ttrek::web::payments::summary $resource $object]
         set tag [my Tag $resource [dict get $object id]]
+        if {$resource in {subscriptions charges payment_intents}} {
+            dict set summary support [my SupportLabel [list $resource $tag]]
+        }
         set context [list billing $owner $resource $tag]
         set params [dict create account $owner resource $resource external $tag id [::ttrek::web::payments::new_id bill] \
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
@@ -127,19 +260,20 @@ oo::define ::ttrek::web::payments::Service {
         if {$customer ne ""} {
             set params [list customer $customer limit 10]
             if {$resource eq "subscriptions"} {lappend params status all}
+            if {$resource eq "payment_intents"} {lappend params {expand[]} data.latest_charge {expand[]} data.payment_method}
             if {$after ne ""} {lappend params starting_after $after}
             try {
                 set page [$stripe $resource list -params $params]
+                ::tpersist::db_transaction $db {
+                    foreach item [dict get $page data] {
+                        if {[dict getdef $item customer ""] ne $customer} {error "Stripe customer mismatch"}
+                        lappend rows [my SaveSummary $account $resource $item]
+                    }
+                }
             } trap {STRIPE TRANSPORT} {} {return [my Cached $account $resource]} \
               trap {STRIPE HTTP} {msg opts} {
                 if {[lindex [dict get $opts -errorcode] 2]>=500} {return [my Cached $account $resource]}
                 return -options $opts $msg
-            }
-            ::tpersist::db_transaction $db {
-                foreach item [dict get $page data] {
-                    if {[dict getdef $item customer ""] ne $customer} {error "Stripe customer mismatch"}
-                    lappend rows [my SaveSummary $account $resource $item]
-                }
             }
             if {[dict get $page has_more] && [llength $rows]} {set cursor [dict get [lindex $rows end] id]}
         }

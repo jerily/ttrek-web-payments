@@ -13,7 +13,13 @@
     },
     "docs": "README.md"
   },
-  "inputs": {},
+  "inputs": {
+    "settings.subscription_switch_mode": {
+      "type": "string",
+      "default": "immediate",
+      "summary": "When customers may switch between prices in one subscription group. Use immediate, next_renewal, or disabled."
+    }
+  },
   "router": {
     "engine": "tpathexp",
     "strict": true
@@ -120,6 +126,15 @@
       "operations": {
         "POST": "schemas/operations.json#/submit"
       }
+    },
+    {
+      "id": "switch",
+      "summary": "Change the price on an existing grouped subscription.",
+      "methods": ["POST"],
+      "path": "/switch",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "switch"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "schemas/operations.json#/switch"}
     },
     {
       "id": "cancel",

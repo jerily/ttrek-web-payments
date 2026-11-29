@@ -8,7 +8,7 @@ package require ttrek-web-core 0.2.3
 package require topenapi 0.2
 package require ttrek-web-user 2.0.0
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.11
+package require -exact ttrek-web-payments::manifest 0.1.12
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -59,7 +59,7 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-package require ttrek-web-payments::handler 1.1
+package require ttrek-web-payments::handler 1.2
 
 oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
@@ -77,7 +77,7 @@ oo::class create ::ttrek::web::payments::Service {
         if {$users ne "" && [dict get $users -store -tenant] ne $tenant} {error "user and billing tenants must match"}
         set settings [dict get $options -config]
         set config [::ttrek::web::core::options {
-            prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end
+            prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end subscription_switch_mode immediate
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
@@ -108,6 +108,9 @@ oo::class create ::ttrek::web::payments::Service {
         }
         if {[dict get $config stripe_usage] ni {off_session on_session}} {
             error "stripe_usage must be off_session or on_session"
+        }
+        if {[dict get $config subscription_switch_mode] ni {immediate next_renewal disabled}} {
+            error "subscription_switch_mode must be immediate, next_renewal, or disabled"
         }
         foreach mode [dict get $config cancellation_modes] {
             if {$mode ni {immediate period_end}} {error "unknown cancellation mode: $mode"}
@@ -251,9 +254,9 @@ proc ::ttrek::web::payments::mount {router args} {
 }
 
 namespace eval ::ttrek::web::payments {
-    foreach module {crypto catalog accounts checkout reloads events billing http} {
+    foreach module {crypto catalog accounts groups checkout switching reloads events billing http} {
         source [file join $root library $module.tcl]
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.11
+package provide ttrek-web-payments 0.1.12
