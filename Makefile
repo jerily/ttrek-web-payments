@@ -2,7 +2,7 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 TCLSH ?= ttrek run tclsh9.1
 NODE ?= node
-PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.14
+PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.15
 
 .PHONY: all install test
 all:

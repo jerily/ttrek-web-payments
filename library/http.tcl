@@ -47,7 +47,7 @@ proc ::ttrek::web::payments::redirect {prefix} {
 
 oo::define ::ttrek::web::payments::Service {
     # Render an authenticated payment page with this mount's layout and Stripe policy.
-    method page {view fields uid} {
+    method page {view fields uid {request {}} {requestContext {}}} {
         set name ${view}.html.jinja
         set pagePrefix [lindex [dict get $fields prefix] 1]
         set assets [dict get $config assets_url]
@@ -56,6 +56,7 @@ oo::define ::ttrek::web::payments::Service {
         set context [dict merge [dict get $config properties] $fields [dict create \
             view [list S $view] brand [list S [dict get $config title]] assets [list S [string trimright $assets /]] \
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
+        set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
         set json [::tjson::typed_to_json [list M $context]]
         set renderer [dict get $config template_renderer]
         if {$renderer ne {}} {
@@ -74,7 +75,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Render a reserved local checkout with just the public Stripe key and quote.
-    method CheckoutPage {uid csrf flow} {
+    method CheckoutPage {uid csrf flow request context} {
         set terms [dict get $flow terms]
         set view [dict create title [list S [dict get $flow title]] controls [::ttrek::web::payments::controls $checkoutFields] \
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
@@ -99,13 +100,13 @@ oo::define ::ttrek::web::payments::Service {
         set display ""
         if {[dict exists $terms amount]} {set display [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
-        set response [my page checkout $view $uid]
+        set response [my page checkout $view $uid $request $context]
         dict set response headers cache-control {private, no-store}
         return $response
     }
 
     # Render scoped billing history, catalog offers, and the account's reload settings.
-    method BillingPage {uid csrf request {historyOnly false}} {
+    method BillingPage {uid csrf request context {historyOnly false}} {
         set account [my Account $uid]
         set query {}
         if {[dict getdef $request queryString ""] ne ""} {
@@ -186,7 +187,7 @@ oo::define ::ttrek::web::payments::Service {
         }
         if {$historyOnly} {
             return [my page billing [dict create title {S Billing} prefix [list S $prefix] history_only {BOOL 1} account_label [list S $accountLabel] \
-                sections [list L $sections]] $uid]
+                sections [list L $sections]] $uid $request $context]
         }
         set pending [lindex [my Select wp_orders {status} {id=:id AND account=:account} \
             [dict create id [dict get $account reload_id] account [dict get $account id]]] 0]
@@ -214,7 +215,7 @@ oo::define ::ttrek::web::payments::Service {
             recover [list BOOL [expr {[dict getdef $pending status ""] eq "action_required"}]] \
             key [list S [dict get $config stripe_publishable_key]]]
         dict set view switch_mode [list S [dict get $config subscription_switch_mode]]
-        my page billing $view $uid
+        my page billing $view $uid $request $context
     }
 
     # Authenticate browser actions and route signed webhooks independently of browser sessions.
@@ -241,11 +242,11 @@ oo::define ::ttrek::web::payments::Service {
         if {[dict get $request method] eq "GET"} {
             set csrf [::ttrek::web::user::csrf $users issue $request $context {}]
             switch -- $action {
-                billing_history {return [my BillingPage $uid $csrf $request true]}
-                billing - billing_slash {return [my BillingPage $uid $csrf $request]}
-                checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]]]}
-                order {return [my CheckoutPage $uid $csrf [my reserved_order $uid [dict get $path id]]]}
-                setup {return [my CheckoutPage $uid $csrf [my checkout $uid]]}
+                billing_history {return [my BillingPage $uid $csrf $request $context true]}
+                billing - billing_slash {return [my BillingPage $uid $csrf $request $context]}
+                checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]] $request $context]}
+                order {return [my CheckoutPage $uid $csrf [my reserved_order $uid [dict get $path id]] $request $context]}
+                setup {return [my CheckoutPage $uid $csrf [my checkout $uid] $request $context]}
             }
         }
         set form [::ttrek::web::core::form $request 8192]

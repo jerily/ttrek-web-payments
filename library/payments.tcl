@@ -4,11 +4,11 @@ package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require tpersist 0.1.12
-package require ttrek-web-core 0.2.6
+package require ttrek-web-core 0.2.10
 package require topenapi 0.2
-package require ttrek-web-user 2.0.1
+package require ttrek-web-user 2.0.3
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.14
+package require -exact ttrek-web-payments::manifest 0.1.15
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -81,7 +81,7 @@ oo::class create ::ttrek::web::payments::Service {
             auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
-            master_template {} templates {} template_renderer {} validate_templates true
+            master_template {} templates {} template_renderer {} validate_templates true layout_context {}
             title Billing properties {} assets_url {}
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
@@ -259,4 +259,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.14
+package provide ttrek-web-payments 0.1.15
