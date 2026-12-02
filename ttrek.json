@@ -12,14 +12,14 @@
     "ksuid-tcl": "^1.0.5",
     "ttrek-web-core": "^0.2.10",
     "ttrek-web-user": "^2.0.3",
-    "tpersist": "^0.1.12",
+    "tpersist": "^0.1.14",
     "tjson": "^1.0.30",
     "topenapi": "^0.2.0",
     "jinja2-tcl": "^0.2.0",
     "tink-tcl": "^20240704.0.3"
   },
   "devDependencies": {
-    "tpersist-sqlite": "^0.1.8",
+    "tpersist-sqlite": "^0.1.9",
     "tsession-sqlite": "^1.0.2"
   },
   "scripts": {
