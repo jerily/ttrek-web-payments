@@ -40,7 +40,7 @@ function cardEntry(form, stripe, onReady) {
         });
     }
     payment.on("ready", onReady);
-    payment.on("loaderror", () => {document.querySelector("#error").textContent = "Payment fields could not load.";});
+    payment.on("loaderror", () => {document.querySelector("#error").textContent = form.dataset.paymentFieldsCouldNotLoad;});
     payment.mount("#payment-element");
     return async function submit(body) {
         const {error} = await elements.submit();
@@ -137,7 +137,7 @@ function startBilling() {
     const message = document.querySelector("#error");
     const button = form.querySelector("button");
     if (typeof Stripe !== "function") {
-        message.textContent = "Stripe could not load. Refresh to try again.";
+        message.textContent = form.dataset.stripeCouldNotLoadRefreshToTryAgain;
         button.disabled = true;
         return;
     }
@@ -158,7 +158,7 @@ function startBilling() {
             await submit();
             location.assign(form.dataset.return);
         } catch (error) {
-            message.textContent = error.message || "Payment could not be confirmed. Try again.";
+            message.textContent = error.message || form.dataset.paymentCouldNotBeConfirmedTryAgain;
             button.disabled = false;
         }
     });

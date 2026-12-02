@@ -1,65 +1,65 @@
-{% extends "page.html.jinja" %}
-{% block body %}
+{% extends "layout-page.html.jinja" %}
+{% block body %}{% include "widgets.jinja" %}
 {% include "assets.html.jinja" %}
 <div class="web-payments">
-  <header><h1>Billing</h1>{% if not history_only %}<a href="{{ prefix }}/save-method">Save a payment method</a>{% endif %}</header>
-  <p>Billing account <strong>{{ account_label }}</strong></p>
+  <header><h1>{{ widget("payments_ui:billing") }}</h1>{% if not history_only %}<a href="{{ prefix }}/save-method">{{ widget("payments_ui:save_a_payment_method") }}</a>{% endif %}</header>
+  <p>{{ widget("payments_ui:billing_account") }} <strong>{{ account_label }}</strong></p>
   {% if not history_only %}
   {% for group in group_notices %}
-    {% if group.state == "pending" %}<p><a href="{{ group.checkout_url }}">Continue subscription checkout</a></p>
-    {% elif group.state == "conflict" %}<p>Multiple subscriptions exist for the same plan group. Contact support with your billing account number.</p>
-    {% else %}<p>Subscription availability could not be verified. Try again shortly.</p>{% endif %}
+    {% if group.state == "pending" %}<p><a href="{{ group.checkout_url }}">{{ widget("payments_ui:continue_subscription_checkout") }}</a></p>
+    {% elif group.state == "conflict" %}<p>{{ widget("payments_ui:multiple_subscriptions_exist_for_the_same_plan_group_contact") }}</p>
+    {% else %}<p>{{ widget("payments_ui:subscription_availability_could_not_be_verified_try_again_shortly") }}</p>{% endif %}
   {% endfor %}
-  <section><h2>Credit balance</h2><p class="total">{{ balance }} credits</p>
+  <section><h2>{{ widget("payments_ui:credit_balance") }}</h2><p class="total">{{ widget("payments_ui:balance_credits") | replace("%balance%", balance | e) }}</p>
     {% if offers %}<ul>{% for offer in offers %}<li><a href="{{ prefix }}/checkout/{{ offer.key }}">{{ offer.name }}</a>
-      <span>{{ offer.price }}{% if offer.credits != "0" %} · {{ offer.credits }} credits{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+      <span>{{ offer.price }}{% if offer.credits != "0" %} {{ widget("payments_ui:credits_credits") | replace("%credits%", offer.credits | e) }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
   </section>
   {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
   {% if recover %}
-  <form id="recover" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return">
-    <input name="csrf" type="hidden" value="{{ csrf }}"><button>Confirm pending reload</button><p id="error" role="alert"></p>
+  <form id="recover" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return">
+    <input name="csrf" type="hidden" value="{{ csrf }}"><button>{{ widget("payments_ui:confirm_pending_reload") }}</button><p id="error" role="alert"></p>
   </form>{% endif %}
-  {% if automatic or enabled %}<section><h2>Automatic reload</h2>
+  {% if automatic or enabled %}<section><h2>{{ widget("payments_ui:automatic_reload") }}</h2>
     {% if enabled %}<p>{{ agreement }}</p>
     <form method="post" action="{{ prefix }}/auto-reload"><input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="enabled" value="0"><button>Turn off reloads</button></form>{% endif %}
+      <input type="hidden" name="enabled" value="0"><button>{{ widget("payments_ui:turn_off_reloads") }}</button></form>{% endif %}
     {% if automatic and packs and cards %}
     <form class="preferences" method="post" action="{{ prefix }}/auto-reload">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Reload when credits fall below<input type="number" name="minimum" min="1" max="999999999" step="1" required></label>
-      <label>Credit pack<select name="pack">{% for pack in packs %}<option value="{{ pack.key }}~{{ pack.tag }}">{{ pack.name }} · {{ pack.credits }} credits · {{ pack.price }}</option>{% endfor %}</select></label>
-      <label>Saved card<select name="method">{% for card in cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select></label>
-      <label class="check"><input name="consent" type="checkbox" value="yes" required> I authorize charging this card for the selected pack when my balance drops below this threshold, until I turn off reloads.</label>
-      <button>Save reload settings</button>
+      <label>{{ widget("payments_ui:reload_when_credits_fall_below") }}<input type="number" name="minimum" min="1" max="999999999" step="1" required></label>
+      <label>{{ widget("payments_ui:credit_pack") }}<select name="pack">{% for pack in packs %}<option value="{{ pack.key }}~{{ pack.tag }}">{{ widget("payments_ui:name_credits_credits_price") | replace("%name%", pack.name | e) | replace("%credits%", pack.credits | e) | replace("%price%", pack.price | e) }}</option>{% endfor %}</select></label>
+      <label>{{ widget("payments_ui:saved_card") }}<select name="method">{% for card in cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select></label>
+      <label class="check"><input name="consent" type="checkbox" value="yes" required> {{ widget("payments_ui:i_authorize_charging_this_card_for_the_selected_pack") }}</label>
+      <button>{{ widget("payments_ui:save_reload_settings") }}</button>
     </form>
-    {% elif automatic %}<p>Automatic reload requires a saved card and an available credit pack.</p>{% endif %}
+    {% elif automatic %}<p>{{ widget("payments_ui:automatic_reload_requires_a_saved_card_and_an_available") }}</p>{% endif %}
   </section>{% endif %}
   {% endif %}
   {% for section in sections %}
-  <section><h2>{{ section.name }}</h2>
-    {% if section.cached %}<p>Stripe is unavailable. Showing saved records.</p>{% endif %}
+  <section><h2>{{ widget("payments_ui:" ~ section.label_key) }}</h2>
+    {% if section.cached %}<p>{{ widget("payments_ui:stripe_is_unavailable_showing_saved_records") }}</p>{% endif %}
     {% if section.rows %}<ul>
       {% for row in section.rows %}<li>
         <div><strong>{{ row.label }}</strong> <span>{{ row.status }}</span><br>{{ row.detail }}</div><time>{{ row.created }}</time>
         {% if not history_only and section.resource == "subscriptions" and row.status != "canceled" and row.status != "incomplete_expired" %}
-        {% if row.scheduled %}<p>Scheduled plan change to {{ row.scheduled }}.</p>{% endif %}
+        {% if row.scheduled %}<p>{{ widget("payments_ui:scheduled_plan_change_to_scheduled") | replace("%scheduled%", row.scheduled | e) }}</p>{% endif %}
         {% if row.switches %}
-        {% if switch_mode == "immediate" %}<p>Switching starts a new billing period now. Stripe credits unused time and charges any balance due.</p>
-        {% else %}<p>Your current plan continues through this period. The new price starts at renewal.</p>{% endif %}
+        {% if switch_mode == "immediate" %}<p>{{ widget("payments_ui:switching_starts_a_new_billing_period_now_stripe_credits") }}</p>
+        {% else %}<p>{{ widget("payments_ui:your_current_plan_continues_through_this_period_the_new") }}</p>{% endif %}
         {% for offer in row.switches %}<form class="actions" action="{{ prefix }}/switch" method="post">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="subscription" value="{{ row.id }}">
           <input type="hidden" name="offer" value="{{ offer.key }}"><input type="hidden" name="quote" value="{{ offer.quote }}">
-          <button>Switch to {{ offer.name }} · {{ offer.price }}</button>
+          <button>{{ widget("payments_ui:switch_to_name_price") | replace("%name%", offer.name | e) | replace("%price%", offer.price | e) }}</button>
         </form>{% endfor %}{% endif %}
         <form class="actions" action="{{ prefix }}/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="subscription" value="{{ row.id }}">
-          {% if period_end and row.ending == "0" %}<button name="mode" value="period_end">Cancel at period end</button>{% endif %}
-          {% if period_end and row.can_keep == "1" %}<button name="mode" value="keep">Keep subscription</button>{% endif %}
-          {% if immediate %}<button name="mode" value="immediate">Cancel immediately</button>{% endif %}
+          {% if period_end and row.ending == "0" %}<button name="mode" value="period_end">{{ widget("payments_ui:cancel_at_period_end") }}</button>{% endif %}
+          {% if period_end and row.can_keep == "1" %}<button name="mode" value="keep">{{ widget("payments_ui:keep_subscription") }}</button>{% endif %}
+          {% if immediate %}<button name="mode" value="immediate">{{ widget("payments_ui:cancel_immediately") }}</button>{% endif %}
         </form>{% endif %}
       </li>{% endfor %}</ul>
-    {% else %}<p>None yet.</p>{% endif %}
-    {% if section.next %}<a href="{{ prefix }}?section={{ section.resource }}&amp;after={{ section.next }}">More {{ section.name }}</a>{% endif %}
+    {% else %}<p>{{ widget("payments_ui:none_yet") }}</p>{% endif %}
+    {% if section.next %}<a href="{{ prefix }}?section={{ section.resource }}&amp;after={{ section.next }}">{{ widget("payments_ui:more_name") | replace("%name%", widget("payments_ui:" ~ section.label_key)) }}</a>{% endif %}
   </section>{% endfor %}
 </div>
 {% endblock %}

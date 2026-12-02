@@ -3,8 +3,9 @@ package require stripe-sdk-tcl-core 0.1.3
 package require stripe-sdk-tcl-subscriptions 0.1.0
 package require tink 20240704.0.3
 package require ksuid 1.0.5
+package require ttrek-web-i18n 0.1.5
 package require tpersist 0.1.12
-package require ttrek-web-core 0.2.10
+package require ttrek-web-core 0.2.11
 package require topenapi 0.2
 package require ttrek-web-user 2.0.3
 package require jinja2 0.2

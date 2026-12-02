@@ -1,35 +1,35 @@
 {
   "packages": {
     "twebserver": {
-      "version": "1.47.60",
-      "requires": {
-        "openssl": "^3.0.13",
-        "tcl": ">=8.6.14"
-      },
+      "version": "1.47.62",
       "iuse": [
 
       ],
       "use": [
 
       ],
+      "requires": {
+        "openssl": "^3.0.13",
+        "tcl": ">=8.6.14"
+      },
       "languages": [
         "C",
         "TCL"
       ]
     },
     "ttrek-web-core": {
-      "version": "0.2.6",
-      "requires": {
-        "tcl": ">=8.6.0,<10.0.0",
-        "tjson": "^1.0.30",
-        "tpathexp": "^1.2.0"
-      },
+      "version": "0.2.11",
       "iuse": [
 
       ],
       "use": [
 
       ],
+      "requires": {
+        "tcl": ">=9.1.0,<10.0.0",
+        "tjson": "^1.0.30",
+        "tpathexp": "^1.2.0"
+      },
       "languages": [
 
       ]
@@ -105,20 +105,21 @@
       ]
     },
     "ttrek-web-user": {
-      "version": "2.0.1",
+      "version": "2.0.5",
       "requires": {
-        "ttrek-web-core": "^0.2.6",
+        "ttrek-web-i18n": "^0.1.5",
+        "ttrek-web-core": "^0.2.11",
         "tcl": ">=9.1.0,<10.0.0",
-        "tpersist": "^0.1.12",
+        "tpersist": "^0.1.14",
         "tpathexp": "^1.2.0",
         "jinja2-tcl": "^0.2.0",
-        "tjson": "^1.0.28",
+        "tjson": "^1.0.30",
         "tink-tcl": "20240704.0.3",
         "tmfa": "1.1.2",
         "tqrcodegen": "^1.1.1",
         "ksuid-tcl": "^1.0.5",
         "bcrypt-tcl": "2.0.1",
-        "twebserver": "^1.47.60",
+        "twebserver": "^1.47.62",
         "tsession": "^2.0.3",
         "topenapi": "^0.2.0",
         "pure-tcl-aws-ses": "^1.0.0",
@@ -595,7 +596,7 @@
       ]
     },
     "tpersist": {
-      "version": "0.1.12",
+      "version": "0.1.14",
       "iuse": [
 
       ],
@@ -631,7 +632,7 @@
       ]
     },
     "tpersist-sqlite": {
-      "version": "0.1.8",
+      "version": "0.1.9",
       "iuse": [
 
       ],
@@ -727,6 +728,61 @@
       "languages": [
         "TCL"
       ]
+    },
+    "ttrek-web-i18n": {
+      "version": "0.1.5",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+        "ttrek-web-core": "^0.2.11",
+        "tcl": ">=9.1.0,<10.0.0",
+        "tpersist": "^0.1.14",
+        "tpathexp": "^1.2.0",
+        "cmark-gfm-tcl": "^0.1.2",
+        "tdbcsqlite3": ">=1.1.8",
+        "jinja2-tcl": "^0.2.0",
+        "tjson": "^1.0.30"
+      },
+      "languages": [
+
+      ]
+    },
+    "cmark-gfm-tcl": {
+      "version": "0.1.2",
+      "iuse": [
+        "static"
+      ],
+      "use": [
+        "-static"
+      ],
+      "requires": {
+        "tcl": ">=8.6.14,<10.0.0",
+        "cmark-gfm": "0.29.0-gfm.13"
+      },
+      "languages": [
+        "C",
+        "C++",
+        "TCL"
+      ]
+    },
+    "cmark-gfm": {
+      "version": "0.29.0-gfm.13",
+      "iuse": [
+
+      ],
+      "use": [
+
+      ],
+      "requires": {
+
+      },
+      "languages": [
+        "C"
+      ]
     }
   },
   "dependencies": {
@@ -738,10 +794,11 @@
     "tink-tcl": "^20240704.0.3",
     "tjson": "^1.0.30",
     "topenapi": "^0.2.0",
-    "tpersist": "^0.1.12",
-    "tpersist-sqlite": "^0.1.8",
+    "tpersist": "^0.1.14",
+    "tpersist-sqlite": "^0.1.9",
     "tsession-sqlite": "^1.0.2",
-    "ttrek-web-core": "^0.2.6",
-    "ttrek-web-user": "^2.0.1"
+    "ttrek-web-core": "^0.2.11",
+    "ttrek-web-i18n": "^0.1.5",
+    "ttrek-web-user": "^2.0.3"
   }
 }

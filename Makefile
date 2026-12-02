@@ -10,6 +10,7 @@ all:
 
 install:
 	install -d "$(PACKAGE_DIR)/library"
+	cp -R i18n "$(PACKAGE_DIR)/"
 	install -m 644 pkgIndex.tcl "$(PACKAGE_DIR)/"
 	install -m 644 library/*.tcl "$(PACKAGE_DIR)/library/"
 	install -d "$(PACKAGE_DIR)/assets" "$(PACKAGE_DIR)/sql" "$(PACKAGE_DIR)/templates" "$(PACKAGE_DIR)/schemas"

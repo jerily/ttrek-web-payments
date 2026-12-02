@@ -37,7 +37,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 Use the same trusted Jinja layout source for account and billing mounts. The master supplies a `body` block. The packaged billing and checkout children include their stylesheet and load Stripe.js and checkout.js on checkout or reload recovery.
 
 ```tcl
-set siteMaster [::ttrek::web::core::read_text /etc/myapp/templates/page.html.jinja]
+set siteMaster [::ttrek::web::core::read_text /etc/myapp/templates/layout-page.html.jinja]
 dict set config master_template $siteMaster
 dict set config title {Example Shop}
 dict set config properties [dict create account_url [list S /members]]
@@ -47,8 +47,8 @@ set billing [::ttrek::web::payments::mount $router -prefix /pay -user $users \
 
 | Mount config option | Behavior |
 | --- | --- |
-| `master_template` | Trusted template source replacing `page.html.jinja` on this mount. |
-| `templates` | Dictionary of template names and sources. Entries override the packaged templates. A nonempty `master_template` takes precedence over the dictionary’s `page.html.jinja`. |
+| `master_template` | Trusted template source replacing `layout-page.html.jinja` on this mount. |
+| `templates` | Dictionary of template names and sources. Entries override the packaged templates. A nonempty `master_template` takes precedence over the dictionary’s `layout-page.html.jinja`. |
 | `template_renderer` | Trusted Tcl command prefix called with a template filename and JSON context. The host owns template loading, validation, and rendering when it supplies this option. |
 | `validate_templates` | Defaults to true. Validates the composed templates at mount time with the built-in renderer. Call `::ttrek::web::payments::prepare_templates $config` to prepare the same dictionary during packaging. |
 | `properties` | Extra typed template fields, e.g. `[dict create account_url [list S /members]]`. Package fields take precedence. |

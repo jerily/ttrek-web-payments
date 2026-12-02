@@ -55,7 +55,7 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
 
 test mount-layout {body-only master, child overrides, escaped properties and assets follow the mount} -setup {
     start_http [dict create prefix /pay title Shop properties {banner {S {A&B}} prefix {S bogus}} \
-        templates [dict create page.html.jinja ignored banner.html.jinja {<aside>{{ banner }}</aside>}] \
+        templates [dict create layout-page.html.jinja ignored banner.html.jinja {<aside>{{ banner }}</aside>}] \
         master_template {<main data-brand="{{ brand }}">{% include "banner.html.jinja" %}{% block body %}{% endblock %}</main>}]
 } -body {
     set id [dict get [$service order_checkout $uid 1200 usd] id]
@@ -94,7 +94,7 @@ test mount-layout-validation {invalid templates fail during mount unless validat
     set options [dict merge $invalid {stripe_publishable_key pk_test_fixture}]
     list [catch {::ttrek::web::payments::mount $router -store [dict get $auth -store] -user $auth -prefix /invalid \
         -config $options -secret_config [dict remove $keys aead_keyset mac_keyset]}] \
-        [dict get [::ttrek::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] page.html.jinja] \
+        [dict get [::ttrek::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] layout-page.html.jinja] \
         [catch {::ttrek::web::payments::prepare_templates {validate_templates sometimes}}]
 } -cleanup stop_http -result {1 {{% invalid %}} 1}
 

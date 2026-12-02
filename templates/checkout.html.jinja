@@ -1,12 +1,12 @@
-{% extends "page.html.jinja" %}
-{% block body %}
+{% extends "layout-page.html.jinja" %}
+{% block body %}{% include "widgets.jinja" %}
 {% include "assets.html.jinja" %}
 <div class="web-payments checkout">
-  {% if back_url %}<a href="{{ back_url }}">← {{ back_label }}</a>{% else %}<a href="{{ prefix }}">← Billing</a>{% endif %}
+  {% if back_url %}<a href="{{ back_url }}">← {{ back_label }}</a>{% else %}<a href="{{ prefix }}">{{ widget("payments_ui:billing_2") }}</a>{% endif %}
   <h1>{{ title }}</h1>
-  {% if total %}<p class="total">{{ total }}{% if interval %} every {{ count }} {{ interval }}(s){% endif %}</p>{% endif %}
-  {% if credits and credits != "0" %}<p>{{ credits }} account credits</p>{% endif %}
-  <form id="checkout" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
+  {% if total %}<p class="total">{{ total }}{% if interval %} {{ widget("payments_ui:every_count_interval_s") | replace("%count%", count | e) | replace("%interval%", widget("payments_ui:" ~ interval)) }}{% endif %}</p>{% endif %}
+  {% if credits and credits != "0" %}<p>{{ widget("payments_ui:credits_account_credits") | replace("%credits%", credits | e) }}</p>{% endif %}
+  <form id="checkout" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
         {% if customer_session %}data-customer-session="{{ customer_session }}"{% endif %}
         {% if setup_future_usage %}data-setup-future-usage="{{ setup_future_usage }}"{% endif %}
         data-allowed-payment-methods="{{ allowed_payment_methods }}"
@@ -14,26 +14,26 @@
     <input type="hidden" name="order" value="{{ id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if saved_cards %}
-    <label>Payment method
+    <label>{{ widget("payments_ui:payment_method") }}
       <select name="saved_card">
         {% for card in saved_cards %}<option value="{{ card.id }}">{{ card.label }} · {{ card.detail }}</option>{% endfor %}
-        <option value="">Use a new card</option>
+        <option value="">{{ widget("payments_ui:use_a_new_card") }}</option>
       </select>
     </label>
     {% endif %}
     <div id="payment-element"></div>
     {% for field in controls %}
-    <label>{{ field.label }}
+    <label>{{ widget("payments_ui:" ~ field.label_key) }}
       <input data-billing="{{ field.key }}" type="{{ field.type }}" autocomplete="{{ field.autocomplete }}" value="{{ field.value }}"
         {% if field.key == "country" %}pattern="[A-Za-z]{2}" maxlength="2"{% endif %}
         {% if field.key != "line2" and field.key != "state" %}required{% endif %}>
     </label>
     {% endfor %}
-    {% if mode == "setup" %}<p>Save this card to your account and show it at future checkouts. Automatic reloads require separate consent.</p>{% endif %}
-    {% if setup_future_usage %}<p>By paying, you agree to save this card to your account for future payments. Automatic reloads require separate consent.</p>{% endif %}
+    {% if mode == "setup" %}<p>{{ widget("payments_ui:save_this_card_to_your_account_and_show_it") }}</p>{% endif %}
+    {% if setup_future_usage %}<p>{{ widget("payments_ui:by_paying_you_agree_to_save_this_card_to") }}</p>{% endif %}
     <p role="alert" id="error"></p>
-    <button type="submit" disabled>{% if mode == "setup" %}Save payment method{% elif mode == "subscription" %}Subscribe{% else %}Pay {{ total }}{% endif %}</button>
-    <noscript>Enable JavaScript to complete checkout.</noscript>
+    <button type="submit" disabled>{% if mode == "setup" %}{{ widget("payments_ui:save_payment_method") }}{% elif mode == "subscription" %}{{ widget("payments_ui:subscribe") }}{% else %}{{ widget("payments_ui:pay_total") | replace("%total%", total | e) }}{% endif %}</button>
+    <noscript>{{ widget("payments_ui:enable_javascript_to_complete_checkout") }}</noscript>
   </form>
 </div>
 {% endblock %}
