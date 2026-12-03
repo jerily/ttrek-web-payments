@@ -17,7 +17,7 @@
   {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
   {% if recover %}
   <form id="recover" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return">
-    <input name="csrf" type="hidden" value="{{ csrf }}"><button>{{ widget("payments_ui:confirm_pending_reload") }}</button><p id="error" role="alert"></p>
+    <input name="csrf" type="hidden" value="{{ csrf }}"><button disabled>{{ widget("payments_ui:confirm_pending_reload") }}</button><p id="error" role="alert"></p>
   </form>{% endif %}
   {% if automatic or enabled %}<section><h2>{{ widget("payments_ui:automatic_reload") }}</h2>
     {% if enabled %}<p>{{ agreement }}</p>

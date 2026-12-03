@@ -60,6 +60,7 @@ test mount-layout {body-only master, child overrides, escaped properties and ass
 } -body {
     set id [dict get [$service order_checkout $uid 1200 usd] id]
     set checks {}
+    set module [dict get [::ttrek::web::components::resolve stripe-js] module]
     foreach path [list /pay /pay/save-method /pay/checkout/monthly /pay/orders/$id] {
         set response [browse GET $path]
         set html [dict get $response body]
@@ -67,13 +68,16 @@ test mount-layout {body-only master, child overrides, escaped properties and ass
             [string match {*<main data-brand="Shop"><aside>A&amp;B</aside>*} $html] &&
             [string match {*href="/pay/assets/billing.css"*} $html] &&
             [string match {*src="/pay/assets/checkout.js"*} $html] == ($path ne "/pay") &&
-            [string match {*https://js.stripe.com/endive/stripe.js*} $html] == ($path ne "/pay") &&
+            [string match "*data-stripe-module=\"$module\"*" $html] == ($path ne "/pay") &&
+            ![string match {*src="https://js.stripe.com/*} $html] &&
             [dict exists $response headers content-security-policy] &&
             ($path eq "/pay" || [dict get $response headers cache-control] eq "private, no-store")}]
     }
     set recover [$service page billing {title {S Billing} prefix {S /pay} recover {BOOL 1}} $uid]
-    lappend checks [string match {*stripe.js*src="/pay/assets/checkout.js"*} [dict get $recover body]]
-} -cleanup stop_http -result {1 1 1 1 1}
+    lappend checks [string match "*data-stripe-module=\"$module\"*" [dict get $recover body]]
+    set asset [browse GET $module]
+    lappend checks [expr {[dict get $asset statusCode] == 200 && [string length [dict get $asset body]] > 0}]
+} -cleanup stop_http -result {1 1 1 1 1 1}
 
 test mount-layout-isolation {two mounted services retain independent layouts} -setup {
     start_http

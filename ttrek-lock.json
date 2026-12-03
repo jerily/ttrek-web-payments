@@ -17,8 +17,18 @@
         "TCL"
       ]
     },
+    "ttrek-web-components": {
+      "version": "0.1.0",
+      "iuse": [],
+      "use": [],
+      "requires": {
+        "tcl": ">=9.1.0,<10.0.0",
+        "tjson": "^1.0.30"
+      },
+      "languages": []
+    },
     "ttrek-web-core": {
-      "version": "0.2.11",
+      "version": "0.2.15",
       "iuse": [
 
       ],
@@ -28,6 +38,7 @@
       "requires": {
         "tcl": ">=9.1.0,<10.0.0",
         "tjson": "^1.0.30",
+        "ttrek-web-components": "^0.1.0",
         "tpathexp": "^1.2.0"
       },
       "languages": [
@@ -797,7 +808,8 @@
     "tpersist": "^0.1.14",
     "tpersist-sqlite": "^0.1.9",
     "tsession-sqlite": "^1.0.2",
-    "ttrek-web-core": "^0.2.11",
+    "ttrek-web-components": "^0.1.0",
+    "ttrek-web-core": "^0.2.15",
     "ttrek-web-i18n": "^0.1.5",
     "ttrek-web-user": "^2.0.3"
   }

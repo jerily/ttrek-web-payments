@@ -2,7 +2,7 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 TCLSH ?= ttrek run tclsh9.1
 NODE ?= node
-PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.17
+PACKAGE_DIR = $(DESTDIR)$(PREFIX)/lib/ttrek-web-payments0.1.18
 
 .PHONY: all install test
 all:
@@ -23,4 +23,4 @@ install:
 
 test:
 	$(TCLSH) "$(CURDIR)/tests/all.tcl"
-	$(NODE) "$(CURDIR)/tests/checkout.test.cjs"
+	$(TCLSH) "$(CURDIR)/tests/stripe-module.tcl" | $(NODE) --experimental-vm-modules "$(CURDIR)/tests/checkout.test.cjs" --stripe-module-stdin

@@ -131,17 +131,28 @@ async function requestStep(form, body = new URLSearchParams(new FormData(form)))
     return response.json();
 }
 
-function startBilling() {
+async function loadBillingStripe(moduleUrl, key) {
+    try {
+        // Older custom templates supply Stripe.js directly.
+        const loadStripe = moduleUrl ? (await import(moduleUrl)).loadStripe : globalThis.Stripe;
+        return await loadStripe(key);
+    } catch {
+        return null;
+    }
+}
+
+async function startBilling(moduleUrl) {
     const form = document.querySelector("#checkout, #recover");
     if (!form) return;
     const message = document.querySelector("#error");
     const button = form.querySelector("button");
-    if (typeof Stripe !== "function") {
+    button.disabled = true;
+    const stripe = await loadBillingStripe(moduleUrl, form.dataset.key);
+    if (!stripe) {
         message.textContent = form.dataset.stripeCouldNotLoadRefreshToTryAgain;
-        button.disabled = true;
         return;
     }
-    const stripe = Stripe(form.dataset.key);
+    if (form.id === "recover") button.disabled = false;
     const submit = form.id === "checkout" ? checkout(form, stripe) : async () => {
         const step = await requestStep(form);
         if (step.mode === "action") {
@@ -164,4 +175,4 @@ function startBilling() {
     });
 }
 
-startBilling();
+startBilling(document.currentScript?.dataset.stripeModule);

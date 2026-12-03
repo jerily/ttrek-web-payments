@@ -57,6 +57,9 @@ oo::define ::ttrek::web::payments::Service {
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
         set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
         set context [::ttrek::web::core::page_layout $context $requestContext]
+        if {$view eq "checkout" || [lindex [dict getdef $fields recover {BOOL 0}] 1]} {
+            dict set context stripe_module [list S [dict get [::ttrek::web::components::resolve stripe-js] module]]
+        }
         set json [::tjson::typed_to_json [list M $context]]
         set renderer [dict get $config template_renderer]
         if {$renderer ne {}} {

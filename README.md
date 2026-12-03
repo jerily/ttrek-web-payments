@@ -34,7 +34,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 
 ### Page templates
 
-Use the same trusted Jinja layout source for account and billing mounts. The master supplies a `body` block. The packaged billing and checkout children include their stylesheet and load Stripe.js and checkout.js on checkout or reload recovery.
+Use the same trusted Jinja layout source for account and billing mounts. The master supplies a `body` block. The packaged billing and checkout children include their stylesheet and load the local checkout controller on checkout or reload recovery. The controller imports the named `stripe-js` component and uses the publishable key to load Stripe.js directly from Stripe. A native mount installs the shared component route on its router.
 
 ```tcl
 set siteMaster [::ttrek::web::core::read_text /etc/myapp/templates/layout-page.html.jinja]
@@ -53,7 +53,7 @@ set billing [::ttrek::web::payments::mount $router -prefix /pay -user $users \
 | `validate_templates` | Defaults to true. Validates the composed templates at mount time with the built-in renderer. Call `::ttrek::web::payments::prepare_templates $config` to prepare the same dictionary during packaging. |
 | `properties` | Extra typed template fields, e.g. `[dict create account_url [list S /members]]`. Package fields take precedence. |
 | `title` | Site name supplied to the master as `brand`. Defaults to `Billing`. The page supplies its own `title`. |
-| `assets_url` | Base URL for billing.css and checkout.js. Defaults to the page prefix plus `/assets`. Use a same-origin location permitted by the payment CSP. |
+| `assets_url` | Base URL for billing.css and checkout.js. Defaults to the page prefix plus `/assets`. Use a same-origin location permitted by the payment CSP. The shared Stripe loader uses its own versioned URL under `/_ttrek/components/`. |
 
 Payment pages supply `view`, `prefix`, `signed_in`, and `permissions` to the layout. Use the billing `prefix` for payment actions and the account mount URL for account navigation. The same options apply to `prepare_mount`. A storefront rendering its own authenticated checkout can call `$service page checkout $typedFields $uid` on a service prepared with `-user`.
 

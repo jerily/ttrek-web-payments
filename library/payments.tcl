@@ -5,11 +5,12 @@ package require tink 20240704.0.3
 package require ksuid 1.0.5
 package require ttrek-web-i18n 0.1.6
 package require tpersist 0.1.12
-package require ttrek-web-core 0.2.12
+package require ttrek-web-components 0.1.0
+package require ttrek-web-core 0.2.15
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.17
+package require -exact ttrek-web-payments::manifest 0.1.18
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -225,6 +226,7 @@ oo::class create ::ttrek::web::payments::Service {
     # A storefront with its own checkout can mount the authenticated history page.
     method install_history {router} {
         if {$users eq ""} {error "-user is required for a billing page"}
+        ::ttrek::web::core::install_component_routes $router
         foreach path [list $prefix $prefix/] {
             $router add GET $path [list ::ttrek::web::payments::dispatch [self] billing_history] -strict true
         }
@@ -235,6 +237,7 @@ oo::class create ::ttrek::web::payments::Service {
     method install {router} {
         if {$users eq ""} {error "-user is required for a web mount"}
         if {$webhookSecret eq ""} {error "stripe_webhook_secret is required for the billing web mount"}
+        ::ttrek::web::core::install_component_routes $router
         ::ttrek::web::core::install $router [::ttrek::web::core::route_plan [::ttrek::web::core::manifest ttrek-web-payments] $prefix [self]]
     }
 }
@@ -260,4 +263,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.17
+package provide ttrek-web-payments 0.1.18

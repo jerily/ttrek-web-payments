@@ -1,6 +1,6 @@
 {
   "name": "ttrek-web-payments",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "Mount Stripe billing, credit purchases and automatic reloads.",
   "languages": [
     "TCL"
@@ -11,7 +11,8 @@
     "stripe-sdk-tcl-core": "^0.1.3",
     "stripe-sdk-tcl-subscriptions": "^0.1.0",
     "ksuid-tcl": "^1.0.5",
-    "ttrek-web-core": "^0.2.12",
+    "ttrek-web-components": "^0.1.0",
+    "ttrek-web-core": "^0.2.15",
     "ttrek-web-user": "^2.0.7",
     "tpersist": "^0.1.14",
     "tjson": "^1.0.30",

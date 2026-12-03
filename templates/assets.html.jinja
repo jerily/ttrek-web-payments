@@ -1,5 +1,4 @@
 <link rel="stylesheet" href="{{ assets }}/billing.css">
 {% if view == "checkout" or recover %}
-<script defer src="https://js.stripe.com/endive/stripe.js"></script>
-<script defer src="{{ assets }}/checkout.js"></script>
+<script defer src="{{ assets }}/checkout.js" data-stripe-module="{{ stripe_module }}"></script>
 {% endif %}
