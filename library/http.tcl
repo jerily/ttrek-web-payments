@@ -56,6 +56,7 @@ oo::define ::ttrek::web::payments::Service {
             view [list S $view] brand [list S [dict get $config title]] assets [list S [string trimright $assets /]] \
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
         set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
+        set context [::ttrek::web::core::page_layout $context $requestContext]
         set json [::tjson::typed_to_json [list M $context]]
         set renderer [dict get $config template_renderer]
         if {$renderer ne {}} {

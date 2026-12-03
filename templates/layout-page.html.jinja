@@ -5,5 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }}{% if view == "checkout" %} · {{ brand }}{% endif %}</title>
 </head>
-<body class="web-payments-page"><main>{% block body %}{% endblock %}</main></body>
+<body class="web-payments-page"><main>{% block body %}{% endblock %}</main><footer>{% include "i18n-edit.jinja" %}</footer>
+</body>
 </html>
