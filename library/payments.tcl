@@ -10,7 +10,7 @@ package require ttrek-web-core 0.2.15
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.19
+package require -exact ttrek-web-payments::manifest 0.1.20
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -263,4 +263,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.19
+package provide ttrek-web-payments 0.1.20

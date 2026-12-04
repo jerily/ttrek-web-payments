@@ -2,7 +2,7 @@
   "format": "ttrek-web-app/1",
   "package": "ttrek-web-payments",
   "summary": "Manage customer billing and credit reloads.",
-  "assetBundles": ["stripe-js"],
+  "assetBundles": ["stripe-js", "lucide-icons"],
   "safeInterp": {
     "command": "payments",
     "target": "::ttrek::web::payments::safe_interp_payments"
