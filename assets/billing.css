@@ -17,3 +17,163 @@
 :where(.web-payments) .check { display: flex; align-items: baseline; gap: .5rem; }
 :where(.web-payments) #payment-element { margin: 1rem 0; }
 :where(.web-payments) [role=alert]:empty { display: none; }
+
+/* Hosts can set these properties on .web-payments-billing in their own stylesheet. */
+:where(.web-payments-billing) {
+  --billing-accent: light-dark(#284f78, #9ec9f3);
+  --billing-surface: Canvas;
+  --billing-text: CanvasText;
+  --billing-muted: color-mix(in srgb, var(--billing-text) 68%, var(--billing-surface));
+  --billing-border: color-mix(in srgb, var(--billing-text) 18%, var(--billing-surface));
+  --billing-radius: .875rem;
+  --billing-row-padding: .9rem;
+}
+
+.web-payments-billing {
+  box-sizing: border-box;
+  display: grid;
+  gap: 1rem;
+  max-width: 62rem;
+  padding: clamp(1rem, 3vw, 2.5rem) clamp(.75rem, 3vw, 2rem) 4rem;
+  color: var(--billing-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+:where(.web-payments-billing) .billing-header {
+  align-items: center;
+  padding-block-end: .5rem;
+}
+:where(.web-payments-billing) h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 3rem);
+  line-height: 1.1;
+}
+:where(.web-payments-billing) .billing-account { margin: .4rem 0 0; color: var(--billing-muted); }
+:where(.web-payments-billing) .billing-account strong { font-variant-numeric: tabular-nums; }
+:where(.web-payments-billing) .billing-panel {
+  min-width: 0;
+  padding: clamp(1rem, 2.5vw, 1.65rem);
+  border: 1px solid var(--billing-border);
+  border-radius: var(--billing-radius);
+  background: var(--billing-surface);
+}
+:where(.web-payments-billing) h2 { margin: 0; font-size: 1.15rem; line-height: 1.35; }
+:where(.web-payments-billing) a { color: var(--billing-accent); text-underline-offset: .2em; }
+:where(.web-payments-billing) :is(a, button, summary, input, select):focus-visible {
+  outline: 3px solid var(--billing-accent);
+  outline-offset: 3px;
+}
+:where(.web-payments-billing) :is(.billing-button, button) {
+  display: inline-block;
+  max-width: 100%;
+  padding: .5rem .85rem;
+  border: 1px solid var(--billing-border);
+  border-radius: .5rem;
+  background: var(--billing-surface);
+  color: var(--billing-accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+:where(.web-payments-billing) :is(.billing-button, button):hover { border-color: var(--billing-accent); }
+:where(.web-payments-billing) .billing-balance {
+  background: color-mix(in srgb, var(--billing-accent) 6%, var(--billing-surface));
+  border-color: color-mix(in srgb, var(--billing-accent) 30%, var(--billing-surface));
+}
+:where(.web-payments-billing) .billing-total {
+  margin: .2rem 0 0;
+  font-size: clamp(2.2rem, 5vw, 3.25rem);
+  font-weight: 650;
+  letter-spacing: -.04em;
+  line-height: 1.15;
+}
+:where(.web-payments-billing) .billing-offers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: .75rem;
+  margin: 1.25rem 0 0;
+}
+:where(.web-payments-billing) .billing-offers li {
+  display: grid;
+  justify-content: start;
+  gap: .15rem;
+  padding: .75rem 1rem;
+  border-inline-start: 2px solid var(--billing-border);
+}
+:where(.web-payments-billing) .billing-offers a { font-weight: 600; }
+:where(.web-payments-billing) .billing-offers span { color: var(--billing-muted); font-size: .9em; }
+:where(.web-payments-billing) .billing-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, auto);
+  margin: .75rem 0 0;
+  column-gap: 1.25rem;
+}
+:where(.web-payments-billing) .billing-history:has(.billing-document) {
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, auto) minmax(0, auto);
+}
+:where(.web-payments-billing) .billing-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: var(--billing-row-padding) 0;
+  border-top: 1px solid var(--billing-border);
+  gap: .5rem 1.25rem;
+}
+:where(.web-payments-billing) .billing-identity { display: flex; flex-wrap: wrap; gap: .35rem .65rem; align-items: baseline; }
+:where(.web-payments-billing) .billing-status {
+  border-radius: 2rem;
+  padding: .1rem .55rem;
+  background: color-mix(in srgb, var(--billing-text) 7%, var(--billing-surface));
+  color: var(--billing-muted);
+  font-size: .82em;
+  font-weight: 600;
+}
+:where(.web-payments-billing) .billing-status::first-letter { text-transform: uppercase; }
+:where(.web-payments-billing) .billing-status:is([data-status="paid"], [data-status="succeeded"], [data-status="active"]) {
+  background: light-dark(#e2f2e9, #193c30);
+  color: light-dark(#23553e, #bce7cf);
+}
+:where(.web-payments-billing) .billing-date { grid-column: 2; color: var(--billing-muted); font-size: .9em; }
+:where(.web-payments-billing) .billing-detail { grid-column: 3; text-align: end; font-variant-numeric: tabular-nums; }
+:where(.web-payments-billing) .billing-document { grid-column: 4; justify-self: end; font-weight: 600; }
+:where(.web-payments-billing) .billing-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .5rem;
+}
+:where(.web-payments-billing) .billing-actions p { width: 100%; margin: 0; color: var(--billing-muted); }
+:where(.web-payments-billing) .billing-empty { margin: .4rem 0 0; color: var(--billing-muted); }
+:where(.web-payments-billing) .billing-more { display: inline-block; margin-block-start: .5rem; }
+:where(.web-payments-billing) .billing-notice {
+  margin: .75rem 0 0;
+  padding-inline-start: .75rem;
+  border-inline-start: 3px solid var(--billing-accent);
+}
+:where(.web-payments-billing) .billing-reload { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--billing-border); }
+:where(.web-payments-billing) summary { cursor: pointer; font-weight: 600; }
+:where(.web-payments-billing) .billing-preferences { max-width: 30rem; }
+:where(.web-payments-billing) .billing-preferences :is(input, select) { min-width: 0; }
+:where(.web-payments-billing) .billing-consent { display: flex; align-items: baseline; gap: .5rem; }
+
+@media (max-width: 42rem) {
+  :where(.web-payments-billing) .billing-history,
+  :where(.web-payments-billing) .billing-history:has(.billing-document) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  :where(.web-payments-billing) .billing-row { gap: .25rem .75rem; }
+  :where(.web-payments-billing) .billing-identity { grid-area: 1 / 1; }
+  :where(.web-payments-billing) .billing-date { grid-area: 2 / 1; }
+  :where(.web-payments-billing) .billing-detail { grid-area: 1 / 2; }
+  :where(.web-payments-billing) .billing-document { grid-area: 2 / 2; }
+  :where(.web-payments-billing) :is([data-resource="subscriptions"], [data-resource="payment_methods"]) .billing-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :where(.web-payments-billing) :is([data-resource="subscriptions"], [data-resource="payment_methods"]) .billing-row > * {
+    grid-area: auto;
+    text-align: start;
+  }
+  :where(.web-payments-billing) .billing-offers li { padding-block: .35rem; }
+}

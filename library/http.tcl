@@ -68,6 +68,7 @@ oo::define ::ttrek::web::payments::Service {
             set html [::jinja2::render [dict get $templates $name] $json -templates $templates -path $name]
         }
         set result [::ttrek::web::core::response 200 $html]
+        dict set result headers cache-control {private, no-store}
         dict set result headers content-security-policy [join {
             {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
             {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
@@ -105,9 +106,7 @@ oo::define ::ttrek::web::payments::Service {
         set display ""
         if {[dict exists $terms amount]} {set display [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
-        set response [my page checkout $view $uid $request $context]
-        dict set response headers cache-control {private, no-store}
-        return $response
+        my page checkout $view $uid $request $context
     }
 
     # Render scoped billing history, catalog offers, and the account's reload settings.
@@ -169,7 +168,7 @@ oo::define ::ttrek::web::payments::Service {
         }
         set sections {}
         set cards {}
-        foreach {resource name} {subscriptions subscriptions payment_intents payments charges charges invoices invoices payment_methods payment_methods} {
+        foreach {resource name} {subscriptions subscriptions invoices invoices payment_intents payments charges charges payment_methods payment_methods} {
             set after ""
             if {[dict getdef $query section ""] eq $resource} {set after [dict getdef $query after ""]}
             set data [my history $uid $resource $after]

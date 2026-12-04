@@ -59,6 +59,8 @@
     {"key": "switching_starts_a_new_billing_period_now_stripe_credits", "translations": {"en": "Switching starts a new billing period now. Stripe credits unused time and charges any balance due."}},
     {"key": "turn_off_reloads", "translations": {"en": "Turn off reloads"}},
     {"key": "use_a_new_card", "translations": {"en": "Use a new card"}},
+    {"key": "view_invoice", "translations": {"en": "View invoice"}},
+    {"key": "view_receipt", "translations": {"en": "View receipt"}},
     {"key": "week", "translations": {"en": "week"}},
     {"key": "year", "translations": {"en": "year"}},
     {"key": "your_current_plan_continues_through_this_period_the_new", "translations": {"en": "Your current plan continues through this period. The new price starts at renewal."}},

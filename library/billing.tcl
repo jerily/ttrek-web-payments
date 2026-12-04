@@ -59,6 +59,22 @@ proc ::ttrek::web::payments::subscription_label {items} {
     return [join $labels {, }]
 }
 
+# Only live Stripe responses supply document links. These fields stay outside the saved summary.
+proc ::ttrek::web::payments::document_url {resource item} {
+    switch -- $resource {
+        invoices {set url [dict getdef $item hosted_invoice_url {}]}
+        charges {set url [dict getdef $item receipt_url {}]}
+        payment_intents {
+            set charge [dict getdef $item latest_charge {}]
+            if {[dict getdef $charge customer {}] ne [dict get $item customer]} {return {}}
+            set url [dict getdef $charge receipt_url {}]
+        }
+        default {return {}}
+    }
+    if {[regexp {^https://[a-zA-Z0-9.-]+/[^[:space:][:cntrl:]\\]+$} $url]} {return $url}
+    return {}
+}
+
 # Select the display fields for one billing row, omitting Stripe credentials and card data.
 proc ::ttrek::web::payments::summary {resource item} {
     set id [dict get $item id]
@@ -183,8 +199,8 @@ oo::define ::ttrek::web::payments::Service {
             if {$charge eq {} && $method ne {} && ![dict exists $method id]} {
                 try {
                     set selected [$stripe payment_methods retrieve $method]
-                    set owner [dict getdef $selected customer {}]
-                    if {[dict get $selected id] ne $method || ($owner ne {} && $owner ne [dict get $object customer])} {
+                    set methodCustomer [dict getdef $selected customer {}]
+                    if {[dict get $selected id] ne $method || ($methodCustomer ne {} && $methodCustomer ne [dict get $object customer])} {
                         error "Stripe payment method mismatch"
                     }
                     dict set object payment_method $selected
@@ -206,6 +222,10 @@ oo::define ::ttrek::web::payments::Service {
                     {resource=:resource AND external_id=:external AND account=:account AND seen_at<=:seen} \
                     [dict filter $params key summary seen resource external account]
             }
+        }
+        if {[dict get $config show_stripe_document_links]} {
+            set url [::ttrek::web::payments::document_url $resource $object]
+            if {$url ne {}} {dict set summary document_url $url}
         }
         return $summary
     }

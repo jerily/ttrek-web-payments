@@ -53,6 +53,57 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
+foreach {profile settings liveCounts} {
+    default  {}                               {1 3 1 3}
+    disabled {show_stripe_document_links false} {0 0 0 0}
+} {
+    test billing-documents-$profile {only live customer history exposes the configured Stripe document links on either mount} -setup {
+        start_http $settings
+        set historyRouter [::tpathexp::router]
+        $service install_history $historyRouter
+        $stripe existing cus_documents
+        $service link_customer $uid cus_documents
+        set invoice {id in_paid number INV-001 customer cus_documents total 2900 currency usd status paid}
+        $stripe put invoices [dict replace $invoice hosted_invoice_url {https://invoice.stripe.com/i/paid?a=1&b=2}]
+        $stripe put invoices [dict replace $invoice id in_draft number INV-002 status draft]
+        $stripe put invoices [dict replace $invoice id in_bad hosted_invoice_url http://example.test/invalid-document]
+        $stripe put invoices [dict replace $invoice id in_other customer cus_other hosted_invoice_url https://invoice.stripe.com/i/foreign-document]
+        set charge {id ch_paid customer cus_documents amount 2900 currency usd status succeeded receipt_url https://pay.stripe.com/receipts/paid}
+        $stripe put charges $charge
+        set payment {id pi_paid customer cus_documents amount 2900 currency usd status succeeded}
+        $stripe put payment_intents [dict replace $payment latest_charge $charge]
+        $stripe put payment_intents [dict replace $payment id pi_unexpanded latest_charge ch_paid]
+        $stripe put payment_intents [dict replace $payment id pi_foreign latest_charge [dict replace $charge customer cus_other receipt_url https://pay.stripe.com/receipts/foreign-document]]
+        $stripe card cus_documents pm_waiting
+        $stripe put payment_intents [dict replace $payment id pi_waiting status processing payment_method pm_waiting]
+    } -body {
+        set request [dict create method GET path /billing headers [dict create cookie $cookie host localhost:8080]]
+        set counts {}
+        foreach live {1 0} {
+            if {!$live} {$stripe behavior offline}
+            foreach mount [list $router $historyRouter] {
+                set response [$mount dispatch $request {addr 127.0.0.1}]
+                set body [dict get $response body]
+                if {[dict get $response statusCode] != 200 || [dict get $response headers cache-control] ne {private, no-store}} {
+                    error "Expected a private Billing page"
+                }
+                if {[regexp {foreign-document|invalid-document} $body]} {error "Unexpected document URL"}
+                if {![string match *INV-002* $body] || ![string match {*Visa •••• 4242*} $body]} {error "Missing history row"}
+                lappend counts [list \
+                    [regexp -all {href="https://invoice\.stripe\.com/i/paid\?a=1&amp;b=2"} $body] \
+                    [regexp -all {href="https://pay\.stripe\.com/receipts/paid"} $body] \
+                    [regexp -all {View invoice} $body] [regexp -all {View receipt} $body]]
+            }
+        }
+        foreach resource {invoices charges payment_intents} {
+            foreach row [dict get [$service history $uid $resource] rows] {
+                if {[dict exists $row document_url]} {error "Cached private Stripe URL"}
+            }
+        }
+        set counts
+    } -cleanup {$historyRouter destroy; stop_http} -result [list $liveCounts $liveCounts {0 0 0 0} {0 0 0 0}]
+}
+
 test mount-layout {body-only master, child overrides, escaped properties and assets follow the mount} -setup {
     start_http [dict create prefix /pay title Shop properties {banner {S {A&B}} prefix {S bogus}} \
         templates [dict create layout-page.html.jinja ignored banner.html.jinja {<aside>{{ banner }}</aside>}] \

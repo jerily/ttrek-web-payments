@@ -30,6 +30,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
 | `use_stripe_customer_session` | Defaults to `false`. Checkout lists eligible saved cards from the buyer’s local billing records. Set to `true` to use Stripe’s Payment Element saved-card picker. |
 | `stripe_usage` | With the default `off_session`, new one-time checkouts save the card for future use. With `on_session`, one-time checkout does not request saving. Explicit save-card checkouts use the configured value as their SetupIntent usage. |
+| `show_stripe_document_links` | Defaults to `true`. Show **View invoice** on invoice rows and **View receipt** on charge and payment rows when Stripe supplies the document. Applies to full Billing and `install_history`. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
 ### Page templates
@@ -74,9 +75,36 @@ The mount setting `subscription_switch_mode` controls price changes on active, s
 
 A signed-in application can call `payments group_status relay_desk`. Its `state` is `available`, `pending` (with an owned `checkout_url`), `occupied`, `conflict` or `unavailable`. Checkout verifies Stripe across all customer subscription pages, including subscriptions created outside the application. If multiple subscriptions already occupy the group, Billing shows a conflict for support to resolve.
 
+## Styling Billing
+
+Both billing views use the same `.web-payments-billing` wrapper. Load your app stylesheet in the master template. For a generated app, put the overrides in `public/style.css`. The package defines its custom properties at zero specificity so these values also work when the app stylesheet loads first.
+
+```css
+.web-payments-billing {
+  --billing-accent: var(--brand-color, #2457a7);
+  --billing-surface: var(--panel-color, #fff);
+  --billing-text: var(--text-color, #192735);
+  --billing-border: var(--line-color, #cbd5df);
+  --billing-radius: .5rem;
+  --billing-row-padding: .7rem;
+}
+```
+
+Set `--billing-muted` for secondary text or let it follow the surface and text colors. Use the app's foreground and surface colors as a pair when it supports dark mode.
+
+| To change | Selector inside `.web-payments-billing` |
+| --- | --- |
+| Balance panel and credit total | `.billing-balance`, `.billing-total` |
+| Section panels or just invoices | `.billing-panel`, `.billing-panel[data-resource="invoices"]` |
+| History rows, amounts and dates | `.billing-row`, `.billing-detail`, `.billing-date` |
+| Status pills, optionally by Stripe status | `.billing-status`, e.g. `.billing-status[data-status="paid"]` |
+| Invoice and receipt links | `.billing-document` |
+
 ## Billing references
 
 Billing displays a nine-digit account support number, formatted as `#123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
+
+On live history, **View invoice** opens the hosted invoice page. **View receipt** opens the charge receipt, including the latest charge on a payment. Stripe controls which documents are available for download. Cached history keeps the amounts and dates and omits the private document URLs.
 
 Trusted support tooling can call `$service support_lookup #123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account. An unknown reference returns an empty dictionary.
 

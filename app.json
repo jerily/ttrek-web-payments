@@ -17,6 +17,11 @@
     "docs": "README.md"
   },
   "inputs": {
+    "settings.show_stripe_document_links": {
+      "type": "boolean",
+      "default": true,
+      "summary": "Show links to Stripe-hosted invoices and receipts in the customer's billing history."
+    },
     "settings.subscription_switch_mode": {
       "type": "string",
       "default": "immediate",
