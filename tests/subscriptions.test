@@ -139,7 +139,7 @@ test billing-support-history {live and offline views agree on the method actuall
     start_http
     $stripe existing cus_history
     $service link_customer $uid cus_history
-    set charge [dict create id ch_history customer cus_history amount 2900 currency usd status succeeded \
+    set charge [dict create id ch_history payment_intent pi_history customer cus_history amount 2900 currency usd status succeeded \
         payment_method_details {type card card {brand visa last4 1234}}]
     $stripe put charges $charge
     $stripe put payment_intents [dict create id pi_history customer cus_history amount 2900 currency usd status succeeded latest_charge ch_history]
@@ -157,7 +157,7 @@ test billing-support-history {live and offline views agree on the method actuall
         [expr {$numbers eq [regexp -all -inline {ACCT-[0-9]{3}-[0-9]{3}-[0-9]{3}} $cached]}] \
         [regexp -all {Visa •••• 1234} $cached] [string match {*Field service · USD 29.00/month*} $cached] \
         [string match {*Showing saved records*} $cached]
-} -cleanup stop_http -result {account 1 1 1 2 1 1}
+} -cleanup stop_http -result {account 1 1 1 1 1 1}
 
 test account-support-scope {repeat reads preserve the reference and another tenant cannot resolve it} -setup {
     start

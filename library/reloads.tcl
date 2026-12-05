@@ -64,7 +64,12 @@ oo::define ::ttrek::web::payments::Service {
             dict set params consent [dict get [lindex $rows 0] consent]
             set consent [lindex [my Select wp_consents {offer,quote,method} {account=:account AND id=:consent} \
                 [dict filter $params key account consent]] 0]
-            my Insert wp_orders {id :job account :account kind 'reload' offer :offer quote :quote method :method
+            set description {}
+            if {[dict get $config stripe_document_link_mode] eq "hosted_invoice"} {
+                set description "Automatic reload · [dict get $consent quote credits] credits"
+            }
+            dict set params description $description
+            my Insert wp_orders {invoice_description :description id :job account :account kind 'reload' offer :offer quote :quote method :method
                 consent :consent status 'queued' created_at :now} [dict merge $params $consent]
         }
         return [dict get $params job]

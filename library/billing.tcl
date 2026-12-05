@@ -59,22 +59,6 @@ proc ::ttrek::web::payments::subscription_label {items} {
     return [join $labels {, }]
 }
 
-# Only live Stripe responses supply document links. These fields stay outside the saved summary.
-proc ::ttrek::web::payments::document_url {resource item} {
-    switch -- $resource {
-        invoices {set url [dict getdef $item hosted_invoice_url {}]}
-        charges {set url [dict getdef $item receipt_url {}]}
-        payment_intents {
-            set charge [dict getdef $item latest_charge {}]
-            if {[dict getdef $charge customer {}] ne [dict get $item customer]} {return {}}
-            set url [dict getdef $charge receipt_url {}]
-        }
-        default {return {}}
-    }
-    if {[regexp {^https://[a-zA-Z0-9.-]+/[^[:space:][:cntrl:]\\]+$} $url]} {return $url}
-    return {}
-}
-
 # Select the display fields for one billing row, omitting Stripe credentials and card data.
 proc ::ttrek::web::payments::summary {resource item} {
     set id [dict get $item id]
@@ -108,9 +92,6 @@ proc ::ttrek::web::payments::summary {resource item} {
             }
             set label [method_label $method]
             set detail [money [dict get $item amount] [dict get $item currency]]
-            if {[dict getdef $item amount_refunded 0]>0} {
-                append detail " (refunded [money [dict get $item amount_refunded] [dict get $item currency]])"
-            }
         }
         payment_methods {
             set type [dict get $item type]
@@ -133,6 +114,7 @@ proc ::ttrek::web::payments::summary {resource item} {
 oo::define ::ttrek::web::payments::Service {
     # Resolve the reference only in this tenant and Stripe mode.
     method support_lookup {reference} {
+        if {[string match "#*" $reference]} {set reference [string range $reference 1 end]}
         set row [lindex [my Select wp_accounts id {support_id=:ref} [dict create ref $reference]] 0]
         if {$row eq {}} {return {}}
         return [dict create resource account account [dict get $row id]]
@@ -163,8 +145,71 @@ oo::define ::ttrek::web::payments::Service {
         }
     }
 
+    # Resolve invoice-backed payments, including subscriptions managed outside this service.
+    method Document {resource object} {
+        set mode [dict get $config stripe_document_link_mode]
+        if {$mode eq "off" || $resource ni {invoices payment_intents charges}} {return {}}
+        set customer [dict get $object customer]
+        set invoice {}
+        if {$resource eq "invoices"} {
+            set invoice $object
+        } else {
+            if {$resource eq "payment_intents"} {
+                set pi [dict get $object id]
+                set charge [dict getdef $object latest_charge {}]
+            } else {
+                set pi [dict getdef $object payment_intent {}]
+                set charge $object
+            }
+            if {$mode eq "receipt"} {
+                set url [dict getdef $charge receipt_url {}]
+                set label view_receipt
+            } else {
+                if {$pi eq {} || [dict get $object status] ne "succeeded"} {return {}}
+                set params [list {payment[type]} payment_intent {payment[payment_intent]} $pi status paid \
+                    {expand[]} data.invoice limit 1]
+                set page [$stripe invoice_payments list -params $params]
+                set payment [lindex [dict get $page data] 0]
+                if {[dict getdef $payment payment payment_intent {}] ne $pi} {return {}}
+                set invoice [dict get $payment invoice]
+                if {![dict exists $invoice id]} {set invoice [$stripe invoices retrieve $invoice]}
+                if {[dict getdef $invoice customer {}] ne $customer} {return {}}
+            }
+        }
+        if {$invoice ne {}} {
+            if {[dict getdef $invoice metadata web_payments_order {}] ne {} && [dict get $invoice status] ne "paid"} {
+                return {}
+            }
+            set url [dict getdef $invoice hosted_invoice_url {}]
+            set label view_invoice
+            if {$mode eq "hosted_invoice" && [dict get $invoice status] eq "paid"} {set label view_invoice_and_receipt}
+        }
+        if {![regexp {^https://[a-zA-Z0-9.-]+/[^[:space:][:cntrl:]\\]+$} $url]} {return {}}
+        return [dict create document_url $url document_label $label]
+    }
+
+    # Stripe scopes refunds to the charge. Follow all pages, including partial and pending refunds.
+    method ChargeRefunds {charge} {
+        set id [dict get $charge id]
+        set page [dict getdef $charge refunds {}]
+        if {$page eq {}} {
+            set page [$stripe refunds list -params [list charge $id limit 100]]
+        }
+        set rows {}
+        while {1} {
+            foreach refund [dict get $page data] {
+                if {[dict get $refund charge] ne $id} {error "Stripe refund charge mismatch"}
+                lappend rows [dict create id [dict get $refund id] status [dict get $refund status] \
+                    detail [::ttrek::web::payments::money [dict get $refund amount] [dict get $refund currency]] \
+                    created [::ttrek::web::payments::day [dict get $refund created]]]
+            }
+            if {![dict get $page has_more]} {return $rows}
+            set page [$stripe refunds list -params [list charge $id limit 100 starting_after [dict get [lindex $rows end] id]]]
+        }
+    }
+
     # Persist only a tenant-bound encrypted projection of a Stripe object.
-    method SaveSummary {account resource object {seen {}}} {
+    method SaveSummary {account resource object {seen {}} {documents false}} {
         if {$seen eq ""} {set seen [clock seconds]}
         set owner [dict get $account id]
         if {$resource eq "subscriptions"} {
@@ -173,9 +218,13 @@ oo::define ::ttrek::web::payments::Service {
         if {$resource eq "payment_intents"} {
             set charge [dict getdef $object latest_charge {}]
             if {$charge ne {} && ![dict exists $charge id]} {
-                set charge [$stripe charges retrieve $charge]
+                set charge [$stripe charges retrieve $charge -params {{expand[]} refunds}]
                 if {[dict get $charge customer] ne [dict get $object customer]} {error "Stripe customer mismatch"}
                 dict set object latest_charge $charge
+            }
+            if {$charge ne {} && [dict getdef $charge customer {}] ne [dict get $object customer]} {
+                set charge {}
+                dict unset object latest_charge
             }
             set method [dict getdef $object payment_method {}]
             if {$charge eq {} && $method ne {} && ![dict exists $method id]} {
@@ -192,23 +241,25 @@ oo::define ::ttrek::web::payments::Service {
             }
         }
         set summary [::ttrek::web::payments::summary $resource $object]
+        if {$resource eq "charges"} {set charge $object}
+        if {$resource in {charges payment_intents} && $charge ne {}} {
+            dict set summary refunds [my ChargeRefunds $charge]
+        }
         set tag [my Tag $resource [dict get $object id]]
         set context [list billing $owner $resource $tag]
-        set params [dict create account $owner resource $resource external $tag id [::ttrek::web::payments::new_id bill] \
+        set transaction [expr {$resource eq "payment_intents" || ($resource eq "charges" && [dict getdef $object payment_intent {}] eq {})}]
+        set params [dict create account $owner resource $resource transaction $transaction external $tag id [::ttrek::web::payments::new_id bill] \
             summary [my Seal $context $summary] created [dict getdef $object created 0] seen $seen]
         ::tpersist::db_transaction $db {
             set saved [my Insert wp_billing {id :id account :account resource :resource external_id :external
-                summary :summary created_at :created seen_at :seen} $params {tenant resource external_id}]
+                summary :summary created_at :created seen_at :seen is_transaction :transaction} $params {tenant resource external_id}]
             if {!$saved} {
-                my Update wp_billing {summary :summary seen_at :seen} \
+                my Update wp_billing {summary :summary seen_at :seen is_transaction :transaction} \
                     {resource=:resource AND external_id=:external AND account=:account AND seen_at<=:seen} \
-                    [dict filter $params key summary seen resource external account]
+                    [dict filter $params key summary seen resource external account transaction]
             }
         }
-        if {[dict get $config show_stripe_document_links]} {
-            set url [::ttrek::web::payments::document_url $resource $object]
-            if {$url ne {}} {dict set summary document_url $url}
-        }
+        if {$documents} {return [dict merge $summary [my Document $resource $object]]}
         return $summary
     }
 
@@ -235,42 +286,94 @@ oo::define ::ttrek::web::payments::Service {
     # Read the latest stored rows when Stripe is temporarily unavailable.
     method Cached {account resource} {
         set owner [dict get $account id]
-        set params [dict create account $owner resource $resource]
+        set filter {account=:account}
+        set params [dict create account $owner]
+        if {$resource eq "transactions"} {
+            append filter { AND is_transaction=1}
+        } else {
+            append filter { AND resource=:resource}
+            dict set params resource $resource
+        }
         set rows {}
-        foreach r [my Select wp_billing {summary,external_id} {account=:account AND resource=:resource} \
-            $params {created_at DESC,id DESC} 10] {
-            lappend rows [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
+        foreach r [my Select wp_billing {summary,external_id,resource} $filter $params {created_at DESC,id DESC} 10] {
+            set context [list billing $owner [dict get $r resource] [dict get $r external_id]]
+            lappend rows [my Unseal $context [dict get $r summary]]
         }
         return [dict create rows $rows next "" cached 1]
     }
 
-    # Read a customer-scoped Stripe page and persist its billing summaries through tpersist.
-    method history {uid resource {after {}}} {
-        if {$resource ni {subscriptions invoices charges payment_intents payment_methods}} {error "unknown billing resource"}
-        set account [my Account $uid]
-        set customer [dict getdef $account customer ""]
-        set rows {}
-        set cursor ""
-        if {$customer ne ""} {
-            set params [list customer $customer limit 10]
-            if {$resource eq "subscriptions"} {lappend params status all}
-            if {$resource eq "payment_intents"} {lappend params {expand[]} data.latest_charge {expand[]} data.payment_method}
-            if {$after ne ""} {lappend params starting_after $after}
-            try {
-                set page [$stripe $resource list -params $params]
-                ::tpersist::db_transaction $db {
-                    foreach item [dict get $page data] {
-                        if {[dict getdef $item customer ""] ne $customer} {error "Stripe customer mismatch"}
-                        lappend rows [my SaveSummary $account $resource $item]
-                    }
-                }
-            } trap {STRIPE TRANSPORT} {} {return [my Cached $account $resource]} \
-              trap {STRIPE HTTP} {msg opts} {
-                if {[lindex [dict get $opts -errorcode] 2]>=500} {return [my Cached $account $resource]}
-                return -options $opts $msg
-            }
-            if {[dict get $page has_more] && [llength $rows]} {set cursor [dict get [lindex $rows end] id]}
+    method StripePage {customer resource after} {
+        set params [list customer $customer limit 10]
+        switch -- $resource {
+            subscriptions {lappend params status all}
+            charges {lappend params {expand[]} data.refunds}
+            payment_intents {lappend params {expand[]} data.latest_charge.refunds {expand[]} data.payment_method}
         }
-        return [dict create rows $rows next $cursor cached 0]
+        if {$after ne {}} {lappend params starting_after $after}
+        set page [$stripe $resource list -params $params]
+        foreach object [dict get $page data] {
+            if {[dict getdef $object customer {}] ne $customer} {error "Stripe customer mismatch"}
+        }
+        return $page
+    }
+
+    # Merge Stripe's two newest-first streams. Each cursor advances only past consumed objects.
+    method Transactions {account after} {
+        set sources {payment_intents charges}
+        if {$after ne {} && ![regexp {^(pi_[A-Za-z0-9_]+|-|)\.(ch_[A-Za-z0-9_]+|-|)$} $after]} {
+            ::ttrek::web::payments::fail 400 "Invalid transactions cursor."
+        }
+        lassign [split $after .] last(payment_intents) last(charges)
+        foreach source $sources {
+            set items($source) {}
+            set more($source) [expr {$last($source) ne "-"}]
+        }
+        set rows {}
+        while {1} {
+            set source {}
+            foreach candidate $sources {
+                if {$items($candidate) eq {} && $more($candidate)} {
+                    set page [my StripePage [dict get $account customer] $candidate $last($candidate)]
+                    set items($candidate) [dict get $page data]
+                    set more($candidate) [dict get $page has_more]
+                }
+                if {$items($candidate) eq {}} {set last($candidate) -; continue}
+                set head [lindex $items($candidate) 0]
+                set timestamp [dict getdef $head created 0]
+                if {$source eq {} || $timestamp > $newest} {set source $candidate; set newest $timestamp}
+            }
+            if {$source eq {}} {return [dict create rows $rows next {} cached 0]}
+            set object [lindex $items($source) 0]
+            set duplicate [expr {$source eq "charges" && [dict getdef $object payment_intent {}] ne {}}]
+            if {!$duplicate && [llength $rows] == 10} {
+                set next "$last(payment_intents).$last(charges)"
+                return [dict create rows $rows next $next cached 0]
+            }
+            set items($source) [lrange $items($source) 1 end]
+            set last($source) [dict get $object id]
+            if {$duplicate} {continue}
+            lappend rows [my SaveSummary $account $source $object {} true]
+        }
+    }
+
+    method history {uid resource {after {}}} {
+        if {$resource ni {transactions subscriptions invoices charges payment_intents payment_methods}} {error "unknown billing resource"}
+        set account [my Account $uid]
+        set customer [dict getdef $account customer {}]
+        if {$customer eq {}} {return [dict create rows {} next {} cached 0]}
+        try {
+            if {$resource eq "transactions"} {return [my Transactions $account $after]}
+            set page [my StripePage $customer $resource $after]
+            set rows {}
+            foreach object [dict get $page data] {lappend rows [my SaveSummary $account $resource $object {} true]}
+            set cursor {}
+            if {[dict get $page has_more]} {set cursor [dict get [lindex $rows end] id]}
+            return [dict create rows $rows next $cursor cached 0]
+        } trap {STRIPE TRANSPORT} {} {
+            # Render the last known summaries when Stripe is unavailable.
+        } trap {STRIPE HTTP} {message options} {
+            if {[lindex [dict get $options -errorcode] 2]<500} {return -options $options $message}
+        }
+        return [my Cached $account $resource]
     }
 }

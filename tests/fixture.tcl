@@ -79,8 +79,19 @@ oo::class create TestStripe {
         if {$action eq "list"} {
             set data {}
             foreach obj [dict values [dict getdef $objects $resource {}]] {
-                if {[dict get $obj customer] eq [dict get $params customer]} {lappend data $obj}
+                switch -- $resource {
+                    invoice_payments {
+                        if {[dict get $obj payment payment_intent] ne [dict get $params {payment[payment_intent]}]} {continue}
+                        if {[dict exists $params invoice] && [dict get $obj invoice] ne [dict get $params invoice]} {continue}
+                        if {[dict exists $params {expand[]}]} {dict set obj invoice [my get invoices [dict get $obj invoice]]}
+                    }
+                    refunds {if {[dict get $obj charge] ne [dict get $params charge]} {continue}}
+                    default {if {[dict get $obj customer] ne [dict get $params customer]} {continue}}
+                }
+                lappend data $obj
             }
+            set sorted [lsort -integer -decreasing -index 0 [lmap obj $data {list [dict getdef $obj created 0] $obj}]]
+            set data [lmap pair $sorted {lindex $pair 1}]
             if {$behaviour eq "offline"} {return -code error -errorcode {STRIPE TRANSPORT} offline}
             if {$resource eq "subscriptions" && $hook ne {}} {set cmd $hook; set hook {}; {*}$cmd}
             if {[dict exists $params starting_after]} {
@@ -125,6 +136,25 @@ oo::class create TestStripe {
             else {dict set objects $resource $id status canceled}
             return [dict get $objects $resource $id]
         }
+        if {$resource eq "invoices" && $action eq "finalize"} {
+            if {[dict get $params auto_advance] ne "false"} {error "unexpected automatic collection"}
+            dict set objects invoices $id status open
+            dict set objects invoices $id hosted_invoice_url https://invoice.stripe.com/i/acct_fixture/$id
+            return [my get invoices $id]
+        }
+        if {$resource eq "invoices" && $action eq "attach_payment"} {
+            set pi [dict get $params payment_intent]
+            set invoice [my get invoices $id]
+            if {[dict get $invoice status] ne "open"} {error "expected an open invoice"}
+            set total [dict get $invoice total]
+            my put invoice_payments [dict create id inpay_$pi invoice $id amount_paid $total payment [list type payment_intent payment_intent $pi]]
+            my put invoices [dict replace $invoice status paid amount_paid $total amount_remaining 0]
+            if {$behaviour eq "attach_timeout"} {
+                set behaviour success
+                return -code error -errorcode {STRIPE TRANSPORT} "lost attach response"
+            }
+            return [my get invoices $id]
+        }
         if {$action ne "create"} {error "unexpected action $resource $action"}
         set key [dict get $args -idempotency_key]
         if {[dict exists $replay $key]} {
@@ -132,10 +162,25 @@ oo::class create TestStripe {
             if {$previous ne $params} {error "idempotency key reused with different parameters"}
             return [dict get $objects $resource $identifier]
         }
-        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub subscription_schedules sched prices price} $resource]
+        set prefix [dict get {customers cus payment_intents pi setup_intents seti subscriptions sub subscription_schedules sched prices price invoices in invoice_items ii} $resource]
         set id [format {%s_test%d} $prefix [incr serial]]
         set object [dict create id $id customer [dict getdef $params customer ""] created [clock seconds]]
         switch -- $resource {
+            invoices {
+                if {[dict get $params pending_invoice_items_behavior] ne "exclude" ||
+                    [dict get $params auto_advance] ne "false" || [dict get $params collection_method] ne "send_invoice"} {
+                    error "unexpected invoice collection settings"
+                }
+                set object [dict merge $object [dict create object invoice number INV-$id metadata [list web_payments_order [dict get $params {metadata[web_payments_order]}]] \
+                    currency [dict get $params currency] status draft lines {data {}} total 0 amount_due 0 amount_remaining 0]]
+            }
+            invoice_items {
+                set invoice [dict get $params invoice]
+                set total [dict get $params amount]
+                if {[dict get $objects invoices $invoice status] ne "draft"} {error "expected draft invoice"}
+                dict set objects invoices $invoice lines data [list $object]
+                foreach field {total amount_due amount_remaining} {dict set objects invoices $invoice $field $total}
+            }
             prices {
                 set object [dict create id $id active true product [dict create id prod_$serial name [dict get $params {product_data[name]}]]]
                 foreach attr {lookup_key nickname currency unit_amount} {dict set object $attr [dict get $params $attr]}
@@ -181,6 +226,10 @@ oo::class create TestStripe {
         }
         dict set replay $key [list $params $id]
         dict set objects $resource $id $object
+        if {$resource eq "invoices" && $behaviour eq "invoice_create_timeout"} {
+            set behaviour success
+            return -code error -errorcode {STRIPE TRANSPORT} "lost invoice create response"
+        }
         if {$resource eq "subscription_schedules" && $behaviour eq "schedule_create_timeout"} {
             set behaviour success
             return -code error -errorcode {STRIPE TRANSPORT} "lost schedule create response"

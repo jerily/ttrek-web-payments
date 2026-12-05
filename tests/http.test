@@ -54,8 +54,10 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
 foreach {profile settings liveCounts} {
-    default  {}                               {1 3 1 3}
-    disabled {show_stripe_document_links false} {0 0 0 0}
+    default  {}                                                               {2 0 2 0}
+    separate {billing_history_layout separate}                                {3 0 3 0}
+    receipt  {stripe_document_link_mode receipt billing_history_layout separate} {1 3 1 3}
+    disabled {stripe_document_link_mode off}                                  {0 0 0 0}
 } {
     test billing-documents-$profile {only live customer history exposes the configured Stripe document links on either mount} -setup {
         start_http $settings
@@ -68,7 +70,9 @@ foreach {profile settings liveCounts} {
         $stripe put invoices [dict replace $invoice id in_draft number INV-002 status draft]
         $stripe put invoices [dict replace $invoice id in_bad hosted_invoice_url http://example.test/invalid-document]
         $stripe put invoices [dict replace $invoice id in_other customer cus_other hosted_invoice_url https://invoice.stripe.com/i/foreign-document]
-        set charge {id ch_paid customer cus_documents amount 2900 currency usd status succeeded receipt_url https://pay.stripe.com/receipts/paid}
+        $stripe put invoice_payments {id inpay_paid invoice in_paid payment {type payment_intent payment_intent pi_paid}}
+        $stripe put invoice_payments {id inpay_foreign invoice in_other payment {type payment_intent payment_intent pi_foreign}}
+        set charge {id ch_paid payment_intent pi_paid customer cus_documents amount 2900 currency usd status succeeded receipt_url https://pay.stripe.com/receipts/paid}
         $stripe put charges $charge
         set payment {id pi_paid customer cus_documents amount 2900 currency usd status succeeded}
         $stripe put payment_intents [dict replace $payment latest_charge $charge]
@@ -369,3 +373,49 @@ test local-card-retry {an interrupted create replays the initial choice and a bo
         [expr {[dict get $initial payment_method] ne [dict get $replacement payment_method]}] \
         [dict exists $newCard payment_method] [$stripe count payment_intents create]
 } -cleanup stop_http -result {{WEB PAYMENTS 409} 1 1 1 0 2}
+
+test billing-empty {both mounts omit unused history sections and prefix the support ID for display} -setup {
+    start_http
+    set historyRouter [::tpathexp::router]
+    $service install_history $historyRouter
+} -body {
+    set result {}
+    foreach mount [list $router $historyRouter] {
+        set html [dict get [$mount dispatch [dict create method GET path /billing headers [dict create cookie $cookie host localhost:8080]] {}] body]
+        regexp {<strong>(#ACCT-[0-9-]+)</strong>} $html -> ref
+        lappend result [dict get [$service support_lookup $ref] resource] [regexp {data-resource=|None yet} $html]
+    }
+    set result
+} -cleanup {$historyRouter destroy; stop_http} -result {account 0 account 0}
+
+foreach layout {unified separate} {
+    test billing-refunds-$layout {each refund appears once with its status, date and amount, also offline} -setup {
+        start_http [list billing_history_layout $layout]
+        $stripe existing cus_refunds
+        $service link_customer $uid cus_refunds
+        set charge {id ch_settled customer cus_refunds payment_intent pi_settled amount 2500 currency usd status succeeded
+            payment_method_details {type card card {brand visa last4 6789}}}
+        set refund {id re_partial charge ch_settled created 1704067200 amount 500 currency usd status succeeded}
+        $stripe put refunds $refund
+        $stripe put refunds [dict replace $refund id re_pending status pending amount 400]
+        $stripe put refunds [dict replace $refund id re_other charge ch_other amount 9943]
+        dict set charge refunds [dict create data [list $refund] has_more 1]
+        $stripe put charges $charge
+        $stripe put payment_intents [dict create id pi_settled status succeeded customer cus_refunds amount 2500 currency usd latest_charge $charge]
+    } -body {
+        foreach live {true false} {
+            if {!$live} {$stripe behavior offline}
+            set html [dict get [browse GET /billing] body]
+            foreach value {{USD 5\.00} {USD 4\.00} Refunds} {
+                if {[regexp -all -- $value $html] != 1} {error "expected exactly one $value"}
+            }
+            if {[string first {USD 99.43} $html] != -1} {error "foreign refund"}
+            if {![string match *pending* $html] || ![string match *2024-01-01* $html]} {error "missing refund details"}
+            set sections [lmap {attr name} [regexp -all -inline {data-resource="([a-z_]+)"} $html] {set name}]
+            set expected [expr {$layout eq "unified" ? "transactions" : "payment_intents charges refunds"}]
+            if {!$live} {set expected [linsert $expected 0 subscriptions]}
+            if {$sections ne $expected} {error "unexpected visible sections: $sections"}
+        }
+        return ok
+    } -cleanup stop_http -result ok
+}

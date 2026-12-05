@@ -229,6 +229,10 @@
           "length": 255,
           "not_null": true
         },
+        "invoice_description": {"type":"text"},
+        "invoice_id": {"type":"varchar","length":255},
+        "invoice_started_at": {"type":"bigint","not_null":true,"default":0},
+        "invoice_issued": {"type":"integer","not_null":true,"default":0},
         "remote": {
           "type": "varchar",
           "length": 255
@@ -425,6 +429,7 @@
           "type": "bigint",
           "not_null": true
         },
+        "is_transaction": {"type":"integer","not_null":true,"default":0},
         "seen_at": {
           "type": "bigint",
           "not_null": true
@@ -439,6 +444,10 @@
             "external_id"
           ],
           "unique": true
+        },
+        {
+          "name": "wp_billing_transactions",
+          "columns": ["tenant", "account", "is_transaction", "created_at"]
         },
         {
           "name": "wp_billing_2",

@@ -53,6 +53,15 @@ oo::define ::ttrek::web::payments::Service {
         set name [dict getdef $object object ""]
         if {$name eq ""} {::ttrek::web::payments::fail 400 "Invalid Stripe event object."}
         if {[dict getdef $object id ""] eq ""} {return}
+        if {$name eq "refund"} {
+            set charge [dict getdef $object charge {}]
+            if {$charge eq {}} {return}
+            set id $charge
+            if {[dict exists $charge id]} {set id [dict get $charge id]}
+            set object [$stripe charges retrieve $id -params {{expand[]} refunds}]
+            if {[dict get $object id] ne $id} {error "Stripe refund charge mismatch"}
+            set name charge
+        }
         set customer [dict getdef $object customer ""]
         if {[dict exists $customer id]} {set customer [dict get $customer id]}
         if {$customer eq ""} {
@@ -64,6 +73,13 @@ oo::define ::ttrek::web::payments::Service {
         }
         set account [my Target -customer_id $customer]
         if {$account eq {}} {return}
+        my ApplyEvent $account $customer $event $type $name $object
+        if {$type eq "payment_intent.succeeded" && $name eq "payment_intent"} {
+            my IssueInvoice $account [dict getdef $object metadata web_payments_order {}] [dict get $object id] $customer
+        }
+    }
+
+    method ApplyEvent {account customer event type name object} {
         set params [dict create id [::ttrek::web::payments::new_id receipt] event [dict get $event id] \
             type $type now [clock seconds] account [dict get $account id] order [dict getdef $object metadata web_payments_order ""]]
         ::tpersist::db_transaction $db {
@@ -73,6 +89,14 @@ oo::define ::ttrek::web::payments::Service {
                 charge charges payment_method payment_methods}
             if {[dict exists $resources $name]} {
                 my SaveSummary $account [dict get $resources $name] $object [dict get $event created]
+            }
+            if {$name eq "charge" && ($type eq "charge.refunded" || [string match "refund.*" $type])} {
+                set pi [dict getdef $object payment_intent {}]
+                if {$pi ne {}} {
+                    set intent [$stripe payment_intents retrieve $pi -params {{expand[]} latest_charge.refunds}]
+                    if {[dict get $intent id] ne $pi || [dict get $intent customer] ne $customer} {error "Stripe refund payment mismatch"}
+                    my SaveSummary $account payment_intents $intent
+                }
             }
             set order [lindex [my Select wp_orders {*} {id=:order AND account=:account} \
                 [dict filter $params key order account]] 0]

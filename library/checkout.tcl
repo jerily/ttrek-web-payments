@@ -36,8 +36,10 @@ oo::define ::ttrek::web::payments::Service {
         }
         set account [my Account $uid]
         set id [::ttrek::web::payments::new_id checkout]
-        my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms status 'ready' created_at :now} \
-            [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms now [clock seconds]]
+        set description {}
+        if {$kind eq "payment" && [dict get $config stripe_document_link_mode] eq "hosted_invoice"} {set description $title}
+        my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms invoice_description :description status 'ready' created_at :now} \
+            [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms description $description now [clock seconds]]
         return [my CheckoutDetails $id $kind $title $terms]
     }
 
@@ -232,7 +234,9 @@ oo::define ::ttrek::web::payments::Service {
         set params [dict create id $order account [dict get $account id]]
         set row [lindex [my Select wp_orders {*} {account=:account AND id=:id AND kind='payment'} $params] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Payment not found."}
-        if {[dict get $row status] eq "paid"} {return succeeded}
+        if {[dict get $row status] eq "paid"} {
+            return [my SettledStatus $account $row]
+        }
         if {[dict get $row status] eq "canceled"} {return canceled}
         set remote [dict getdef $row remote ""]
         if {$remote eq ""} {return unbound}
@@ -255,8 +259,22 @@ oo::define ::ttrek::web::payments::Service {
         }
         if {[dict get $intent status] eq "succeeded"} {
             ::tpersist::db_transaction $db {my Credit $row $intent}
+            return [my SettledStatus $account $row]
         }
         return [dict get $intent status]
+    }
+
+    # A document delivery failure must not make a settled storefront order appear unpaid.
+    method SettledStatus {account order} {
+        if {[dict getdef $order invoice_description {}] ne {} && ![dict get $order invoice_issued]} {
+            set id [dict get $order id]
+            try {
+                my IssueInvoice $account $id [dict get $order remote] [dict get $account customer]
+            } on error {message options} {
+                puts stderr "ttrek-web-payments: invoice pending for $id ([dict get $options -errorcode])"
+            }
+        }
+        return succeeded
     }
 
     # Apply only an enabled cancellation mode to a subscription owned by this customer.

@@ -198,6 +198,117 @@ test ledger-1 {signed payment, duplicate delivery, distinct event for same payme
         [llength [fixture_rows wp_ledger {id}]]
 } -cleanup stop -result {{STRIPE WEBHOOK SIGNATURE} 91 91 2 2}
 
+test hosted-invoice-retry {repeated success after a lost attachment response issues one paid invoice and credits once} -setup start -body {
+    set order [dict get [$service checkout $uid credits-100] id]
+    $service submit $uid $order
+    set pi [dict get [stored orders $order] remote]
+    set obj [dict replace [$stripe get payment_intents $pi] status succeeded latest_charge ch_settled]
+    $stripe put payment_intents $obj
+    $stripe put charges [dict create id ch_settled customer [dict get $obj customer] payment_intent $pi amount 1000 currency usd status succeeded]
+    set event [delivery $obj]
+    $stripe behavior attach_timeout
+    catch {$service webhook {*}$event} msg opts
+    set credited [$service balance $uid]
+    $service webhook {*}$event
+    $service webhook {*}[delivery $obj evt_another]
+    set invoice [dict get [stored orders $order] invoice_id]
+    set urls {}
+    foreach resource {invoices payment_intents charges transactions} {
+        set row [lindex [dict get [$service history $uid $resource] rows] 0]
+        lappend urls [dict get $row document_url]
+        if {[dict get $row document_label] ne "view_invoice_and_receipt"} {error "wrong document label"}
+    }
+    list [dict get $opts -errorcode] $credited [$service balance $uid] [dict get [stored orders $order] invoice_issued] \
+        [$stripe count payment_intents create] [$stripe count invoices create] [$stripe count invoice_items create] \
+        [$stripe count invoices attach_payment] [expr {[lsort -unique $urls] eq "https://invoice.stripe.com/i/acct_fixture/$invoice"}]
+} -cleanup stop -result {{STRIPE TRANSPORT} 100 100 1 1 1 1 1 1}
+
+test invoice-recover-draft {polling reports payment success and a later webhook recovers the original Stripe draft} -setup start -body {
+    set order [dict get [$service order_checkout $uid 1200 usd] id]
+    $service submit $uid $order
+    set pi [dict get [stored orders $order] remote]
+    set obj [dict replace [$stripe get payment_intents $pi] status succeeded]
+    $stripe put payment_intents $obj
+    $stripe behavior invoice_create_timeout
+    set state [$service payment_status $uid $order]
+    update_fixture_order $order [dict create invoice_started_at [expr {[clock seconds] - 90000}]]
+    $service webhook {*}[delivery $obj]
+    list $state [dict get [stored orders $order] invoice_issued] [$stripe count invoices create] [$stripe count invoices list] \
+        [$stripe count payment_intents create] [$stripe count invoices attach_payment]
+} -cleanup stop -result {succeeded 1 1 1 1 1}
+
+test refund-event-cache {a refund webhook refreshes the customer's payment and charge during an outage} -setup {
+    start
+    $stripe existing cus_refund
+    $service link_customer $uid cus_refund
+    set charge {id ch_refund customer cus_refund payment_intent pi_refund amount 1200 currency usd status succeeded}
+    $stripe put charges $charge
+    $stripe put payment_intents [dict create id pi_refund customer cus_refund latest_charge ch_refund amount 1200 currency usd status succeeded]
+    $stripe put refunds {id re_new charge ch_refund amount 500 created 1704067200 status succeeded currency usd}
+} -body {
+    $service webhook {*}[signed_delivery {id {S re_new} object {S refund} charge {S ch_refund}} evt_refund refund.updated]
+    $stripe behavior offline
+    set result {}
+    foreach resource {charges transactions} {
+        set page [$service history $uid $resource]
+        set refund [lindex [dict get [lindex [dict get $page rows] 0] refunds] 0]
+        lappend result [dict get $page cached] [dict get $refund id]
+    }
+    set result
+} -cleanup stop -result {1 re_new 1 re_new}
+
+foreach mode {receipt off} {
+    test issue-invoice-$mode {only hosted-invoice orders issue invoices on settlement} -setup {
+        start [list stripe_document_link_mode $mode]
+    } -body {
+        set order [dict get [$service order_checkout $uid 1200 usd] id]
+        $service submit $uid $order
+        set obj [$stripe get payment_intents [dict get [stored orders $order] remote]]
+        $service webhook {*}[delivery [dict replace $obj status succeeded]]
+        list [dict get [stored orders $order] status] [$stripe count invoices create]
+    } -cleanup stop -result {paid 0}
+}
+
+test hosted-invoice-reload {a successful automatic reload has exactly one paid hosted invoice} -setup start -body {
+    lassign [opt_in] customer job
+    $service process
+    set pi [$stripe get payment_intents [dict get [stored orders $job] remote]]
+    $service webhook {*}[delivery $pi]
+    $service webhook {*}[delivery $pi evt_again]
+    set order [stored orders $job]
+    list [dict get $order invoice_description] [dict get $order invoice_issued] [$stripe count payment_intents create] \
+        [$stripe count invoices create] [dict get [$stripe get invoices [dict get $order invoice_id]] status]
+} -cleanup stop -result {{Automatic reload · 100 credits} 1 1 1 paid}
+
+test transaction-pagination {linked charges never duplicate a payment across independent Stripe page boundaries} -setup {
+    start {stripe_document_link_mode off}
+    $stripe existing cus_pages
+    $service link_customer $uid cus_pages
+    for {set n 1} {$n <= 27} {incr n} {
+        set obj [dict create amount 1000 currency usd status succeeded customer cus_pages created $n]
+        if {$n % 3 == 0} {
+            $stripe put charges [dict merge $obj [list id ch_$n]]
+        } else {
+            $stripe put payment_intents [dict merge $obj [list id pi_$n]]
+            $stripe put charges [dict merge $obj [list id ch_$n payment_intent pi_$n]]
+        }
+    }
+} -body {
+    set after {}
+    set ids {}
+    set pages {}
+    while {1} {
+        set page [$service history $uid transactions $after]
+        lappend pages [llength [dict get $page rows]]
+        foreach row [dict get $page rows] {lappend ids [dict get $row id]}
+        set after [dict get $page next]
+        if {$after eq {}} break
+    }
+    set expected {}
+    for {set n 27} {$n > 0} {incr n -1} {lappend expected [expr {$n % 3 == 0 ? "ch_$n" : "pi_$n"}]}
+    list $pages [expr {$ids eq $expected}]
+} -cleanup stop -result {{10 10 7} 1}
+
 test ledger-2 {wrong amount rolls back the receipt and credit grant} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
     $service submit $uid $order

@@ -17,10 +17,15 @@
     "docs": "README.md"
   },
   "inputs": {
-    "settings.show_stripe_document_links": {
-      "type": "boolean",
-      "default": true,
-      "summary": "Show links to Stripe-hosted invoices and receipts in the customer's billing history."
+    "settings.stripe_document_link_mode": {
+      "type": "string",
+      "default": "hosted_invoice",
+      "summary": "Use hosted_invoice for Stripe invoice pages, receipt for charge receipts, or off to hide document links."
+    },
+    "settings.billing_history_layout": {
+      "type": "string",
+      "default": "unified",
+      "summary": "Use unified for Transactions or separate for Payments, Charges, and Refunds."
     },
     "settings.subscription_switch_mode": {
       "type": "string",

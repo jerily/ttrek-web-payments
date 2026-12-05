@@ -166,19 +166,46 @@ oo::define ::ttrek::web::payments::Service {
                 }
             }
         }
+        set groupNotices {}
+        foreach state [dict values $groups] {
+            if {[dict get $state state] in {pending conflict unavailable}} {
+                lappend groupNotices [::ttrek::web::payments::strings [dict filter $state key state checkout_url]]
+            }
+        }
         set sections {}
         set cards {}
-        foreach {resource name} {subscriptions subscriptions invoices invoices payment_intents payments charges charges payment_methods payment_methods} {
+        set resources {subscriptions subscriptions invoices invoices}
+        if {[dict get $config billing_history_layout] eq "unified"} {
+            lappend resources transactions transactions
+        } else {
+            lappend resources payment_intents payments charges charges
+        }
+        lappend resources payment_methods payment_methods
+        foreach {resource name} $resources {
             set after ""
             if {[dict getdef $query section ""] eq $resource} {set after [dict getdef $query after ""]}
             set data [my history $uid $resource $after]
             set rows {}
+            set refundRows {}
             foreach row [dict get $data rows] {
                 if {$resource eq "subscriptions"} {
                     set end [dict get $row end_at]
                     dict set row can_keep [expr {[dict get $row ending] && $end ne {} && $end > [clock seconds]}]
                 }
                 set fields [lindex [::ttrek::web::payments::strings $row] 1]
+                if {$resource in {charges transactions}} {
+                    set refunds {}
+                    foreach refund [dict getdef $row refunds {}] {
+                        dict set refund label [dict get $row label]
+                        lappend refunds [::ttrek::web::payments::strings $refund]
+                    }
+                    if {$resource eq "charges"} {
+                        lappend refundRows {*}$refunds
+                    } else {
+                        dict set fields refunds [list L $refunds]
+                    }
+                }
+                if {$resource ne "transactions"} {dict unset fields refunds}
                 if {$resource eq "subscriptions" && ![dict get $data cached]} {
                     set id [dict get $row id]
                     dict set fields switches [list L [dict getdef $switches $id {}]]
@@ -187,8 +214,13 @@ oo::define ::ttrek::web::payments::Service {
                 lappend rows [list M $fields]
                 if {$resource eq "payment_methods" && [dict get $row type] eq "card"} {lappend cards [::ttrek::web::payments::strings $row]}
             }
+            if {![llength $rows] && !($resource eq "subscriptions" && [llength $groupNotices])} {continue}
             lappend sections [list M [dict create label_key [list S $name] resource [list S $resource] rows [list L $rows] \
                 next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
+            if {[llength $refundRows]} {
+                lappend sections [list M [dict create label_key {S refunds} resource {S refunds} rows [list L $refundRows] \
+                    cached [list BOOL [dict get $data cached]]]]
+            }
         }
         if {$historyOnly} {
             return [my page billing [dict create title [dict get $copy billing] prefix [list S $prefix] history_only {BOOL 1} account_label [list S $accountLabel] \
@@ -205,12 +237,6 @@ oo::define ::ttrek::web::payments::Service {
             set terms [dict get $agreement quote]
             set cost [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]
             set settings [string map [list %credits% [dict get $terms credits] %cost% $cost %minimum% [dict get $account minimum]] [lindex [dict get $copy buy_credits_credits_for_cost_when_the_balance_drops] 1]]
-        }
-        set groupNotices {}
-        foreach state [dict values $groups] {
-            if {[dict get $state state] in {pending conflict unavailable}} {
-                lappend groupNotices [::ttrek::web::payments::strings [dict filter $state key state checkout_url]]
-            }
         }
         set view [dict create account_label [list S $accountLabel] group_notices [list L $groupNotices] title [dict get $copy billing] prefix [list S $prefix] csrf [list S $csrf] balance [list N [dict get $account balance]] \
             immediate [list BOOL [expr {"immediate" in $modes}]] period_end [list BOOL [expr {"period_end" in $modes}]] \

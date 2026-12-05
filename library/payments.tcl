@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.22
+package require -exact ttrek-web-payments::manifest 0.1.23
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -82,7 +82,7 @@ oo::class create ::ttrek::web::payments::Service {
         set settings [dict get $options -config]
         set config [::ttrek::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end subscription_switch_mode immediate
-            show_stripe_document_links true auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
+            stripe_document_link_mode hosted_invoice billing_history_layout unified auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
             master_template {} templates {} template_renderer {} validate_templates true layout_context {}
@@ -101,8 +101,14 @@ oo::class create ::ttrek::web::payments::Service {
         if {[dict get $config template_renderer] eq {}} {
             set templates [::ttrek::web::payments::prepare_templates $config]
         }
-        foreach option {show_stripe_document_links auto_reload_enabled disable_stripe_link use_stripe_customer_session} {
+        foreach option {auto_reload_enabled disable_stripe_link use_stripe_customer_session} {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
+        }
+        if {[dict get $config stripe_document_link_mode] ni {hosted_invoice receipt off}} {
+            error "stripe_document_link_mode must be hosted_invoice, receipt, or off"
+        }
+        if {[dict get $config billing_history_layout] ni {unified separate}} {
+            error "billing_history_layout must be unified or separate"
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
         set methods [dict get $config allowed_payment_methods]
@@ -260,9 +266,9 @@ proc ::ttrek::web::payments::mount {router args} {
 }
 
 namespace eval ::ttrek::web::payments {
-    foreach module {crypto catalog accounts groups checkout switching reloads events billing http} {
+    foreach module {crypto catalog accounts groups checkout switching reloads invoices events billing http} {
         source [file join $root library $module.tcl]
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.22
+package provide ttrek-web-payments 0.1.23
