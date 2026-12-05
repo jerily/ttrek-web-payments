@@ -1,16 +1,16 @@
 oo::define ::ttrek::web::payments::Service {
     # Persist a local checkout quote without creating a Stripe intent or subscription.
-    method checkout {uid {offerKey {}}} {
+    method checkout {uid {offerKey {}} {stored false}} {
         set kind setup
         set terms [dict create currency [dict get $config setup_currency] usage [dict get $config stripe_usage]]
         set title "Save a payment method"
         if {$offerKey ne ""} {
-            set offer [my Offer $offerKey]
+            set offer [my Offer $offerKey $stored]
             set terms [::ttrek::web::payments::quote $offer]
             set kind [expr {[dict get $terms interval] eq "" ? "payment" : "subscription"}]
             set title [dict get $offer name]
-            if {[dict get $offer subscription_group] ne {}} {
-                set state [my group_status $uid [dict get $offer subscription_group]]
+            if {!$stored && [dict get $offer subscription_group] ne {}} {
+                set state [my group_status $uid [dict get $offer subscription_group] true]
                 if {[dict get $state state] eq "unavailable"} {
                     ::ttrek::web::payments::fail 503 "Subscription availability could not be verified. Try again shortly."
                 }

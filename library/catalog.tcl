@@ -82,6 +82,11 @@ oo::define ::ttrek::web::payments::Service {
         return $offers
     }
 
+    method StoredCatalog {} {
+        if {[dict get $config catalog_file] ne {}} {return $fileOffers}
+        return [dict getdef [lindex [my Select wp_catalog offers {}] 0] offers {}]
+    }
+
     # List configured offers or read all active fixed prices with their products.
     method catalog {} {
         if {[dict get $config catalog_file] ne ""} {return $fileOffers}
@@ -125,12 +130,14 @@ oo::define ::ttrek::web::payments::Service {
             set token [::ttrek::web::payments::quote_tag [list create_offer $tenant $fields]]
             set price [$stripe prices create -params $fields -idempotency_key $token]
         }
+        # Publish the catalog used by checkout GET before returning its link.
+        my catalog
         return [dict create product_id [dict get $price product id] price_id [dict get $price id] lookup_key $key]
     }
 
     # Resolve the offer by its server-controlled catalog key.
-    method Offer {key} {
-        set offers [my catalog]
+    method Offer {key {stored false}} {
+        if {$stored} {set offers [my StoredCatalog]} else {set offers [my catalog]}
         if {![dict exists $offers $key]} {::ttrek::web::payments::fail 404 "Offer unavailable."}
         return [dict get $offers $key]
     }

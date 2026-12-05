@@ -30,6 +30,8 @@ proc browse {method path {data {}}} {
     $::router dispatch [dict create method $method path $path headers $headers body [::stripe::form $data]] {addr 127.0.0.1}
 }
 
+proc refresh_billing {} {browse POST /billing/refresh [list csrf $::csrf]}
+
 # Tear down the isolated router, service and borrowed encryption handles.
 proc stop_http {} {
     $::router destroy
@@ -53,8 +55,28 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
+test billing-catalog-refresh {a Stripe-backed catalog and grouped checkout use stored data on every GET} -setup {
+    start_http {catalog_file {}}
+    $stripe existing cus_catalog
+    $service link_customer $uid cus_catalog
+} -body {
+    set before [$stripe call_count]
+    set cold [browse GET /billing]
+    set coldGroup [::ttrek::web::payments::read_group $service $uid group_status membership]
+    set quiet [expr {$before == [$stripe call_count]}]
+    set synced [refresh_billing]
+    set after [$stripe call_count]
+    set billing [browse GET /billing]
+    set checkout [browse GET /billing/checkout/monthly]
+    set savedGroup [::ttrek::web::payments::read_group $service $uid group_status membership]
+    list [dict get $coldGroup state] [dict get $savedGroup state] $quiet [string match {*/checkout/monthly*} [dict get $cold body]] \
+        [string match {*/checkout/monthly*} [dict get $synced body]] [expr {$after > $before}] \
+        [string match {*/checkout/monthly*} [dict get $billing body]] [dict get $checkout statusCode] \
+        [expr {[$stripe call_count] == $after}]
+} -cleanup stop_http -result {unavailable available 1 0 1 1 1 200 1}
+
 foreach {profile settings liveCounts} {
-    default  {}                                                               {2 0 2 0}
+    default  {}                                                               {1 0 1 0}
     separate {billing_history_layout separate}                                {3 0 3 0}
     receipt  {stripe_document_link_mode receipt billing_history_layout separate} {1 3 1 3}
     disabled {stripe_document_link_mode off}                                  {0 0 0 0}
@@ -82,21 +104,45 @@ foreach {profile settings liveCounts} {
         $stripe put payment_intents [dict replace $payment id pi_waiting status processing payment_method pm_waiting]
     } -body {
         set request [dict create method GET path /billing headers [dict create cookie $cookie host localhost:8080]]
+        set refresh [dict create method POST path /billing/refresh headers [dict create cookie $cookie host localhost:8080 \
+            origin http://localhost:8080 content-type application/x-www-form-urlencoded] body [::stripe::form [list csrf $csrf]]]
         set counts {}
+        foreach mount [list $router $historyRouter] {
+            set before [$stripe call_count]
+            set initial [$mount dispatch $request {}]
+            set denied [$mount dispatch [dict replace $refresh body csrf=invalid] {}]
+            if {![string match {*action="/billing/refresh"*} [dict get $initial body]] || [dict get $denied statusCode] != 403 ||
+                $before != [$stripe call_count]} {error "Billing GET or invalid refresh contacted Stripe"}
+        }
         foreach live {1 0} {
             if {!$live} {$stripe behavior offline}
             foreach mount [list $router $historyRouter] {
-                set response [$mount dispatch $request {addr 127.0.0.1}]
+                set before [$stripe call_count]
+                if {$live} {
+                    set response [$mount dispatch $refresh {addr 127.0.0.1}]
+                } else {
+                    set response [$mount dispatch $request {addr 127.0.0.1}]
+                    if {$before != [$stripe call_count]} {error "Cached Billing GET contacted Stripe"}
+                }
                 set body [dict get $response body]
                 if {[dict get $response statusCode] != 200 || [dict get $response headers cache-control] ne {private, no-store}} {
                     error "Expected a private Billing page"
                 }
                 if {[regexp {foreign-document|invalid-document} $body]} {error "Unexpected document URL"}
                 if {![string match *INV-002* $body] || ![string match {*Visa •••• 4242*} $body]} {error "Missing history row"}
+                if {$profile eq "default"} {
+                    if {[string first {data-resource="transactions"} $body] >= 0} {error "Unexpected Transactions section"}
+                    foreach resource {payment_intents charges invoice_payments} {
+                        if {[$stripe count $resource list]} {error "Unexpected $resource lookup"}
+                    }
+                }
+                if {!$live && [regexp -all {action="/billing/document"} $body] != [lindex $liveCounts 0] + [lindex $liveCounts 1]} {
+                    error "Missing saved document actions"
+                }
                 lappend counts [list \
                     [regexp -all {href="https://invoice\.stripe\.com/i/paid\?a=1&amp;b=2"} $body] \
                     [regexp -all {href="https://pay\.stripe\.com/receipts/paid"} $body] \
-                    [regexp -all {View invoice} $body] [regexp -all {View receipt} $body]]
+                    [regexp -all [expr {$profile eq "receipt" ? {>View invoice</a>} : {>view</a>}}] $body] [regexp -all {>View receipt</a>} $body]]
             }
         }
         foreach resource {invoices charges payment_intents} {
@@ -107,6 +153,33 @@ foreach {profile settings liveCounts} {
         set counts
     } -cleanup {$historyRouter destroy; stop_http} -result [list $liveCounts $liveCounts {0 0 0 0} {0 0 0 0}]
 }
+
+test saved-invoice {a locally issued invoice opens on demand and a different buyer cannot resolve it} -setup start_http -body {
+    set order [dict get [$service order_checkout $uid 1200 usd] id]
+    $service submit $uid $order
+    set pi [dict get [lindex [dict get [$service history $uid payment_intents] rows] 0] id]
+    $stripe put payment_intents [dict replace [$stripe get payment_intents $pi] status succeeded amount_received 1200]
+    $service payment_status $uid $order
+    set before [$stripe call_count]
+    set html [dict get [browse GET /billing] body]
+    regexp {name="record" value="(bill_[a-zA-Z0-9]+)"} $html -> record
+    set denied [browse POST /billing/document [list csrf wrong record $record]]
+    set otherUid [::ttrek::web::payments::new_id user]
+    set store [dict get $auth -store]
+    ::ttrek::web::user::insert $store web_user_users [dict create id $otherUid active 1 verified 1 \
+        email_key other email [::ttrek::web::user::seal $store other@example.com [list email $otherUid]] \
+        password unused mfa_secret {} last_step -1 revision 0 created_at 1]
+    set token [::ttrek::web::user::new_session $store auth $otherUid]
+    set otherCookie [lindex [split [dict get [::ttrek::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
+    set foreign [$router dispatch [dict create method POST path /billing/document headers [dict create cookie $otherCookie \
+        host localhost:8080 origin http://localhost:8080 content-type application/x-www-form-urlencoded] \
+        body [::stripe::form [list csrf [::ttrek::web::user::csrf_token $auth $token] record $record]]] {}]
+    set quiet [expr {$before == [$stripe call_count]}]
+    set opened [browse POST /billing/document [list csrf $csrf record $record]]
+    list $quiet [dict get $denied statusCode] [dict get $foreign statusCode] [dict get $opened statusCode] \
+        [string match https://invoice.stripe.com/i/* [dict get $opened headers location]] \
+        [expr {[$stripe call_count] == $before + 1}]
+} -cleanup stop_http -result {1 403 404 303 1 1}
 
 test mount-layout {body-only master, child overrides, escaped properties and assets follow the mount} -setup {
     start_http [dict create prefix /pay title Shop properties {banner {S {A&B}} prefix {S bogus}} \
@@ -178,16 +251,23 @@ test saved-checkout {only the signed-in buyer's customer session reaches the che
             [dict get $fields {components[payment_element][features][payment_method_redisplay]}] ne "enabled"} {
             error "Expected a redisplay session"
         }
+        incr ::customerSessions
         return [dict create client_secret session_for_[dict get $fields customer]]
     }
     set id [dict get [$service order_checkout $uid 42000 usd] id]
+    set ::customerSessions 0
+    set before [$stripe call_count]
     set result {}
     foreach path [list /billing/orders/$id /billing/checkout/monthly /billing/save-method] {
         set page [browse GET $path]
-        lappend result [dict get $page statusCode] [string match "*data-customer-session=\"session_for_$buyer\"*" [dict get $page body]]
+        lappend result [dict get $page statusCode] [string match {*data-customer-session-url="/billing/customer-session"*} [dict get $page body]]
     }
-    return $result
-} -cleanup stop_http -result {200 1 200 1 200 0}
+    set denied [browse POST /billing/customer-session {csrf wrong}]
+    lappend result $::customerSessions [expr {$before == [$stripe call_count]}] [dict get $denied statusCode]
+    set response [browse POST /billing/customer-session [list csrf $csrf]]
+    lappend result [dict get $response headers cache-control] $::customerSessions \
+        [expr {[dict get [::tjson::json_to_simple [dict get $response body]] client_secret] eq "session_for_$buyer"}]
+} -cleanup {unset ::customerSessions; stop_http} -result {200 1 200 1 200 0 0 1 403 {private, no-store} 1 1}
 
 test reserved-checkout {browser opens the existing buyer-scoped frozen quote} -setup start_http -body {
     set id [dict get [$service order_checkout $uid 42000 usd] id]
@@ -388,9 +468,9 @@ test billing-empty {both mounts omit unused history sections and prefix the supp
     set result
 } -cleanup {$historyRouter destroy; stop_http} -result {account 0 account 0}
 
-foreach layout {unified separate} {
+foreach layout {hidden separate} {
     test billing-refunds-$layout {each refund appears once with its status, date and amount, also offline} -setup {
-        start_http [list billing_history_layout $layout]
+        start_http [list billing_history_layout $layout stripe_document_link_mode receipt]
         $stripe existing cus_refunds
         $service link_customer $uid cus_refunds
         set charge {id ch_settled customer cus_refunds payment_intent pi_settled amount 2500 currency usd status succeeded
@@ -404,17 +484,21 @@ foreach layout {unified separate} {
         $stripe put payment_intents [dict create id pi_settled status succeeded customer cus_refunds amount 2500 currency usd latest_charge $charge]
     } -body {
         foreach live {true false} {
-            if {!$live} {$stripe behavior offline}
-            set html [dict get [browse GET /billing] body]
+            if {$live} {set page [refresh_billing]} else {set page [browse GET /billing]}
+            set html [dict get $page body]
+            set sections [lmap {attr name} [regexp -all -inline {data-resource="([a-z_]+)"} $html] {set name}]
+            if {$layout eq "hidden"} {
+                if {$sections ne {} || [$stripe count charges list] || [$stripe count payment_intents list] || [$stripe count refunds list]} {
+                    error "Hidden history was displayed or fetched"
+                }
+                continue
+            }
+            if {$sections ne {payment_intents charges refunds}} {error "unexpected visible sections: $sections"}
             foreach value {{USD 5\.00} {USD 4\.00} Refunds} {
                 if {[regexp -all -- $value $html] != 1} {error "expected exactly one $value"}
             }
             if {[string first {USD 99.43} $html] != -1} {error "foreign refund"}
             if {![string match *pending* $html] || ![string match *2024-01-01* $html]} {error "missing refund details"}
-            set sections [lmap {attr name} [regexp -all -inline {data-resource="([a-z_]+)"} $html] {set name}]
-            set expected [expr {$layout eq "unified" ? "transactions" : "payment_intents charges refunds"}]
-            if {!$live} {set expected [linsert $expected 0 subscriptions]}
-            if {$sections ne $expected} {error "unexpected visible sections: $sections"}
         }
         return ok
     } -cleanup stop_http -result ok

@@ -57,6 +57,10 @@ oo::define ::ttrek::web::payments::Service {
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
         set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
         set context [::ttrek::web::core::page_layout $context $requestContext]
+        if {$view eq "checkout" && [lindex [dict get $fields mode] 1] ne "setup" &&
+            [dict get $config use_stripe_customer_session] && [dict getdef [my Account $uid] customer {}] ne {}} {
+            dict set context customer_session_url [list S $prefix/customer-session]
+        }
         if {$view eq "checkout" || [lindex [dict getdef $fields recover {BOOL 0}] 1]} {
             dict set context stripe_module [list S [dict get [::ttrek::web::components::resolve stripe-js] module]]
         }
@@ -69,12 +73,19 @@ oo::define ::ttrek::web::payments::Service {
         }
         set result [::ttrek::web::core::response 200 $html]
         dict set result headers cache-control {private, no-store}
-        dict set result headers content-security-policy [join {
+        set policy {
             {default-src 'self'} {script-src 'self' https://js.stripe.com https://*.js.stripe.com}
             {style-src 'self' 'unsafe-inline'} {frame-src https://*.stripe.com https://*.stripe.network}
             {connect-src 'self' https://*.stripe.com https://*.stripe.network}
-            {img-src 'self' data: https://*.stripe.com} {base-uri 'none'} {form-action 'self'} {frame-ancestors 'none'}
-        } {; }]
+            {img-src 'self' data: https://*.stripe.com} {base-uri 'none'} {frame-ancestors 'none'}
+        }
+        set formAction {form-action 'self'}
+        if {$view eq "billing"} {
+            # Include the document POST's redirect destinations.
+            lappend formAction https://invoice.stripe.com https://pay.stripe.com
+        }
+        lappend policy $formAction
+        dict set result headers content-security-policy [join $policy {; }]
         return $result
     }
 
@@ -87,21 +98,12 @@ oo::define ::ttrek::web::payments::Service {
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits setup_future_usage} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
-        if {[dict get $flow mode] ne "setup"} {
-            set account [my Account $uid]
-            set customer [dict getdef $account customer ""]
-            if {![dict get $config use_stripe_customer_session]} {
-                set cards {}
-                dict for {id card} [my CheckoutCards $account] {
-                    lappend cards [::ttrek::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
-                }
-                dict set view saved_cards [list L $cards]
-            } elseif {$customer ne ""} {
-                set session [$stripe customer_sessions create -params [list customer $customer \
-                    {components[payment_element][enabled]} true \
-                    {components[payment_element][features][payment_method_redisplay]} enabled]]
-                dict set view customer_session [list S [dict get $session client_secret]]
+        if {[dict get $flow mode] ne "setup" && ![dict get $config use_stripe_customer_session]} {
+            set cards {}
+            dict for {id card} [my CheckoutCards [my Account $uid]] {
+                lappend cards [::ttrek::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
             }
+            dict set view saved_cards [list L $cards]
         }
         set display ""
         if {[dict exists $terms amount]} {set display [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
@@ -110,7 +112,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Render scoped billing history, catalog offers, and the account's reload settings.
-    method BillingPage {uid csrf request context {historyOnly false}} {
+    method BillingPage {uid csrf request context {historyOnly false} {refresh false}} {
         set copy [::ttrek::web::i18n::labels ttrek-web-payments payments_ui $context]
         set account [my Account $uid]
         set query {}
@@ -125,18 +127,29 @@ oo::define ::ttrek::web::payments::Service {
         set offers {}
         set packs {}
         if {!$historyOnly} {
-            try {
-                set catalog [my catalog]
-            } trap {STRIPE} {message opts} {
-                set codes [dict get $opts -errorcode]
-                if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $opts $message}
-                set catalog [dict getdef [lindex [my Select wp_catalog {offers} {}] 0] offers {}]
+            if {$refresh} {
+                try {
+                    set catalog [my catalog]
+                } trap STRIPE {message options} {
+                    set codes [dict get $options -errorcode]
+                    if {[lindex $codes 1] eq "HTTP" && [lindex $codes 2]<500} {return -options $options $message}
+                    set catalog [my StoredCatalog]
+                }
+            } else {
+                set catalog [my StoredCatalog]
+                set snapshot [my StoredGroups $account]
+                set groups [dict getdef $snapshot groups {}]
+                set scheduled [dict getdef $snapshot scheduled {}]
+                if {[dict getdef $snapshot switch_mode {}] eq [dict get $config subscription_switch_mode]} {
+                    set switches [dict get $snapshot switches]
+                }
             }
             foreach offer [dict values $catalog] {
                 set group [dict get $offer subscription_group]
                 if {$group ne {}} {
                     if {![dict exists $groups $group]} {
-                        set state [my BillingGroup $account $group]
+                        set state {state available}
+                        if {$refresh} {set state [my BillingGroup $account $group]}
                         if {[dict get $state state] eq "occupied"} {
                             set sub [dict get $state subscription]
                             set change [my AttachedChange $sub]
@@ -148,7 +161,7 @@ oo::define ::ttrek::web::payments::Service {
                         dict set groups $group $state
                     }
                     set state [dict get $groups $group]
-                    if {[dict get $state state] eq "occupied"} {
+                    if {$refresh && [dict get $state state] eq "occupied"} {
                         set sub [dict get $state subscription]
                         set option [my SwitchOption $sub $offer [dict get $state attached]]
                         if {$option ne {}} {dict lappend switches [dict get $sub id] $option}
@@ -166,6 +179,13 @@ oo::define ::ttrek::web::payments::Service {
                 }
             }
         }
+        if {$refresh && !$historyOnly} {
+            set displayGroups {}
+            dict for {key state} $groups {dict set displayGroups $key [dict filter $state key state checkout_url]}
+            set id [dict get $account id]
+            set snapshot [dict create groups $displayGroups switches $switches scheduled $scheduled switch_mode [dict get $config subscription_switch_mode]]
+            my Update wp_accounts {group_summary :summary} {id=:id} [dict create id $id summary [my Seal [list groups $id] $snapshot]]
+        }
         set groupNotices {}
         foreach state [dict values $groups] {
             if {[dict get $state state] in {pending conflict unavailable}} {
@@ -175,16 +195,18 @@ oo::define ::ttrek::web::payments::Service {
         set sections {}
         set cards {}
         set resources {subscriptions subscriptions invoices invoices}
-        if {[dict get $config billing_history_layout] eq "unified"} {
-            lappend resources transactions transactions
-        } else {
+        if {[dict get $config billing_history_layout] eq "separate"} {
             lappend resources payment_intents payments charges charges
         }
         lappend resources payment_methods payment_methods
         foreach {resource name} $resources {
             set after ""
             if {[dict getdef $query section ""] eq $resource} {set after [dict getdef $query after ""]}
-            set data [my history $uid $resource $after]
+            if {$refresh} {
+                set data [my history $uid $resource $after]
+            } else {
+                set data [my Cached $account $resource]
+            }
             set rows {}
             set refundRows {}
             foreach row [dict get $data rows] {
@@ -193,20 +215,14 @@ oo::define ::ttrek::web::payments::Service {
                     dict set row can_keep [expr {[dict get $row ending] && $end ne {} && $end > [clock seconds]}]
                 }
                 set fields [lindex [::ttrek::web::payments::strings $row] 1]
-                if {$resource in {charges transactions}} {
-                    set refunds {}
+                if {$resource eq "charges"} {
                     foreach refund [dict getdef $row refunds {}] {
                         dict set refund label [dict get $row label]
-                        lappend refunds [::ttrek::web::payments::strings $refund]
-                    }
-                    if {$resource eq "charges"} {
-                        lappend refundRows {*}$refunds
-                    } else {
-                        dict set fields refunds [list L $refunds]
+                        lappend refundRows [::ttrek::web::payments::strings $refund]
                     }
                 }
-                if {$resource ne "transactions"} {dict unset fields refunds}
-                if {$resource eq "subscriptions" && ![dict get $data cached]} {
+                dict unset fields refunds
+                if {$resource eq "subscriptions" && (!$refresh || ![dict get $data cached])} {
                     set id [dict get $row id]
                     dict set fields switches [list L [dict getdef $switches $id {}]]
                     dict set fields scheduled [list S [dict getdef $scheduled $id {}]]
@@ -216,14 +232,14 @@ oo::define ::ttrek::web::payments::Service {
             }
             if {![llength $rows] && !($resource eq "subscriptions" && [llength $groupNotices])} {continue}
             lappend sections [list M [dict create label_key [list S $name] resource [list S $resource] rows [list L $rows] \
-                next [list S [dict get $data next]] cached [list BOOL [dict get $data cached]]]]
+                next [list S [dict get $data next]] cached [list BOOL [expr {$refresh && [dict get $data cached]}]]]]
             if {[llength $refundRows]} {
                 lappend sections [list M [dict create label_key {S refunds} resource {S refunds} rows [list L $refundRows] \
-                    cached [list BOOL [dict get $data cached]]]]
+                    cached [list BOOL [expr {$refresh && [dict get $data cached]}]]]]
             }
         }
         if {$historyOnly} {
-            return [my page billing [dict create title [dict get $copy billing] prefix [list S $prefix] history_only {BOOL 1} account_label [list S $accountLabel] \
+            return [my page billing [dict create title [dict get $copy billing] prefix [list S $prefix] csrf [list S $csrf] history_only {BOOL 1} account_label [list S $accountLabel] \
                 sections [list L $sections]] $uid $request $context]
         }
         set pending [lindex [my Select wp_orders {status} {id=:id AND account=:account} \
@@ -275,7 +291,7 @@ oo::define ::ttrek::web::payments::Service {
             switch -- $action {
                 billing_history {return [my BillingPage $uid $csrf $request $context true]}
                 billing - billing_slash {return [my BillingPage $uid $csrf $request $context]}
-                checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer]] $request $context]}
+                checkout {return [my CheckoutPage $uid $csrf [my checkout $uid [dict get $path offer] true] $request $context]}
                 order {return [my CheckoutPage $uid $csrf [my reserved_order $uid [dict get $path id]] $request $context]}
                 setup {return [my CheckoutPage $uid $csrf [my checkout $uid] $request $context]}
             }
@@ -284,8 +300,31 @@ oo::define ::ttrek::web::payments::Service {
         if {![::ttrek::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
             ::ttrek::web::payments::fail 403 "Invalid CSRF token."
         }
-        ::ttrek::web::user::validate_form $request $form [dict get $operations $action]
+        set operation [expr {$action eq "refresh_history" ? "refresh" : $action}]
+        ::ttrek::web::user::validate_form $request $form [dict get $operations $operation]
         switch -- $action {
+            refresh - refresh_history {
+                return [my BillingPage $uid [dict get $form csrf] $request $context [expr {$action eq "refresh_history"}] true]
+            }
+            document {
+                set url [my OpenDocument [my Account $uid] [dict get $form record]]
+                set response [::ttrek::web::payments::redirect $url]
+                dict set response headers cache-control {private, no-store}
+                dict set response headers referrer-policy no-referrer
+                return $response
+            }
+            customer_session {
+                set customer [dict getdef [my Account $uid] customer {}]
+                if {![dict get $config use_stripe_customer_session] || $customer eq {}} {
+                    ::ttrek::web::payments::fail 403 "Saved-card selection is unavailable for this checkout."
+                }
+                set session [$stripe customer_sessions create -params [list customer $customer \
+                    {components[payment_element][enabled]} true {components[payment_element][features][payment_method_redisplay]} enabled]]
+                set response [::ttrek::web::core::response 200 [::tjson::typed_to_json \
+                    [::ttrek::web::payments::strings [dict create client_secret [dict get $session client_secret]]]] application/json]
+                dict set response headers cache-control {private, no-store}
+                return $response
+            }
             submit - recover {
                 if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
                 return [::ttrek::web::core::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]

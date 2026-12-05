@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.24
+package require -exact ttrek-web-payments::manifest 0.1.25
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -82,7 +82,7 @@ oo::class create ::ttrek::web::payments::Service {
         set settings [dict get $options -config]
         set config [::ttrek::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end subscription_switch_mode immediate
-            stripe_document_link_mode hosted_invoice billing_history_layout unified auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
+            stripe_document_link_mode hosted_invoice billing_history_layout hidden auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true use_stripe_customer_session false stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
             master_template {} templates {} template_renderer {} validate_templates true layout_context {}
@@ -107,8 +107,11 @@ oo::class create ::ttrek::web::payments::Service {
         if {[dict get $config stripe_document_link_mode] ni {hosted_invoice receipt off}} {
             error "stripe_document_link_mode must be hosted_invoice, receipt, or off"
         }
-        if {[dict get $config billing_history_layout] ni {unified separate}} {
-            error "billing_history_layout must be unified or separate"
+        if {![dict exists $settings billing_history_layout] && [dict get $config stripe_document_link_mode] ne "hosted_invoice"} {
+            dict set config billing_history_layout separate
+        }
+        if {[dict get $config billing_history_layout] ni {hidden separate}} {
+            error "billing_history_layout must be hidden or separate"
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
         set methods [dict get $config allowed_payment_methods]
@@ -238,6 +241,9 @@ oo::class create ::ttrek::web::payments::Service {
         foreach path [list $prefix $prefix/] {
             $router add GET $path [list ::ttrek::web::payments::dispatch [self] billing_history] -strict true
         }
+        $router add POST $prefix/refresh [list ::ttrek::web::payments::dispatch [self] refresh_history] -strict true
+        $router add POST $prefix/document [list ::ttrek::web::payments::dispatch [self] document] -strict true
+        $router add POST $prefix/customer-session [list ::ttrek::web::payments::dispatch [self] customer_session] -strict true
         $router add GET $prefix/assets/:file [list ::ttrek::web::payments::dispatch [self] asset] -strict true
     }
 
@@ -271,4 +277,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.24
+package provide ttrek-web-payments 0.1.25

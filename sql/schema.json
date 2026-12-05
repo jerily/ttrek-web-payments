@@ -53,6 +53,7 @@
         "customer": {
           "type": "text"
         },
+        "group_summary": {"type":"text"},
         "customer_since": {
           "type": "bigint",
           "not_null": true,

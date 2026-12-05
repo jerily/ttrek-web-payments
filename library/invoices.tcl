@@ -77,6 +77,9 @@ oo::define ::ttrek::web::payments::Service {
         if {[dict getdef $payment payment payment_intent {}] ne $pi || [dict get $payment amount_paid] != $amount} {
             error "Invoice payment does not match the settled PaymentIntent"
         }
-        my Update wp_orders {invoice_issued 1} "$owned AND invoice_id=:invoice" [dict merge $params [list invoice $id]]
+        ::tpersist::db_transaction $db {
+            my SaveSummary $account invoices $invoice
+            my Update wp_orders {invoice_issued 1} "$owned AND invoice_id=:invoice" [dict merge $params [list invoice $id]]
+        }
     }
 }

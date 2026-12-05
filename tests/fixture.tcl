@@ -22,6 +22,8 @@ oo::class create TestStripe {
     # Run another worker while the first one holds a job lease.
     method during {command} {set hook $command}
 
+    method call_count {} {llength $calls}
+
     # Count requests that reached a specific Stripe action.
     method count {resource action} {
         return [llength [lsearch -all -exact $calls [list $resource $action]]]

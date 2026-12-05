@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "u
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
 async function browser(mode, profile, options = {}) {
-    const {step = mode, linkWallet, allowedPaymentMethods, customerSession, picker, setupFutureUsage, loaderSource, loadFailure} = options;
+    const {step = mode, linkWallet, allowedPaymentMethods, customerSessionUrl, picker, setupFutureUsage, loaderSource, loadFailure} = options;
     const calls = [];
     const button = {disabled: true};
     const message = {};
@@ -24,7 +24,7 @@ async function browser(mode, profile, options = {}) {
         id: mode === "recover" ? "recover" : "checkout",
         elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
-        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", customerSession, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", customerSessionUrl, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: selector => selector === "button" ? button : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -167,8 +167,9 @@ test("invalid Elements input leaves the checkout local", async () => {
 });
 
 test("saved card skips external billing fields and a new card restores them", async () => {
-    const ctx = await browser("payment", {postal_code: ""}, {allowedPaymentMethods: "card", customerSession: "customer_session"});
-    assert.equal(ctx.calls[0][1].customerSessionClientSecret, "customer_session");
+    const ctx = await browser("payment", {postal_code: ""}, {allowedPaymentMethods: "card", customerSessionUrl: "/billing/customer-session"});
+    assert.deepEqual(ctx.calls[0], ["fetch", "/billing/customer-session", "csrf=proof"]);
+    assert.equal(ctx.calls[1][1].customerSessionClientSecret, "secret_fixture");
     ctx.select({type: "card", payment_method: {id: "pm_saved"}});
     assert.equal(ctx.inputs[0].disabled, true);
     assert.equal(ctx.inputs[0].closest("label").hidden, true);
@@ -181,7 +182,7 @@ test("saved card skips external billing fields and a new card restores them", as
 });
 
 test("a declined saved card can be replaced on the same checkout", async () => {
-    const ctx = await browser("payment", {postal_code: "90210"}, {allowedPaymentMethods: "card", customerSession: "customer_session"});
+    const ctx = await browser("payment", {postal_code: "90210"}, {allowedPaymentMethods: "card", customerSessionUrl: "/billing/customer-session"});
     ctx.select({type: "card", payment_method: {id: "pm_saved"}});
     ctx.state.confirmation = {error: {message: "Choose another card."}};
     await ctx.submit();
@@ -192,7 +193,7 @@ test("a declined saved card can be replaced on the same checkout", async () => {
     await ctx.submit();
     assert.equal(ctx.calls.filter(call => call[0] === "return").length, 1);
     assert.deepEqual(ctx.calls.filter(call => call[0] === "fetch").map(call => call[2]),
-        ["csrf=proof&order=checkout_fixture", "csrf=proof&order=checkout_fixture"]);
+        ["csrf=proof", "csrf=proof&order=checkout_fixture", "csrf=proof&order=checkout_fixture"]);
 });
 
 for (const [mode, step, confirm] of [["payment", "payment", "confirmCardPayment"],
@@ -240,7 +241,8 @@ test("installed stripe-js module loads Endive and completes reload recovery", {s
     const source = fs.readFileSync(0, "utf8");
     assert.ok(source.length > 0);
     const ctx = await browser("recover", {}, {step: "action", loaderSource: source});
-    assert.deepEqual(ctx.requests, ["https://js.stripe.com/endive/stripe.js"]);
+    assert.deepEqual(ctx.requests, []);
     await ctx.submit();
+    assert.deepEqual(ctx.requests, ["https://js.stripe.com/endive/stripe.js"]);
     assert.deepEqual(ctx.calls.map(call => call[0]), ["fetch", "handleNextAction", "return"]);
 });

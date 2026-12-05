@@ -163,6 +163,8 @@ oo::define ::ttrek::web::payments::Service {
             }
             if {$mode eq "receipt"} {
                 set url [dict getdef $charge receipt_url {}]
+                set target charges
+                set id [dict getdef $charge id {}]
                 set label view_receipt
             } else {
                 if {$pi eq {} || [dict get $object status] ne "succeeded"} {return {}}
@@ -181,11 +183,34 @@ oo::define ::ttrek::web::payments::Service {
                 return {}
             }
             set url [dict getdef $invoice hosted_invoice_url {}]
+            set target invoices
+            set id [dict get $invoice id]
             set label view_invoice
             if {$mode eq "hosted_invoice" && [dict get $invoice status] eq "paid"} {set label view_invoice_and_receipt}
         }
         if {![regexp {^https://[a-zA-Z0-9.-]+/[^[:space:][:cntrl:]\\]+$} $url]} {return {}}
-        return [dict create document_url $url document_label $label]
+        return [dict create document_url $url document_label $label resource $target id $id]
+    }
+
+    # Resolve a previously seen document only after its owner clicks View.
+    method OpenDocument {account record} {
+        set owner [dict get $account id]
+        set row [lindex [my Select wp_billing {summary,resource,external_id} {account=:account AND id=:id} \
+            [dict create account $owner id $record]] 0]
+        if {$row ne {}} {
+            set summary [my Unseal [list billing $owner [dict get $row resource] [dict get $row external_id]] [dict get $row summary]]
+            set mode [dict get $config stripe_document_link_mode]
+            if {$mode ne "off" && [dict getdef $summary document mode {}] eq $mode} {
+                set document [dict get $summary document]
+                set resource [dict get $document resource]
+                set object [$stripe $resource retrieve [dict get $document id]]
+                if {[dict get $object customer] eq [dict get $account customer]} {
+                    set url [dict getdef [my Document $resource $object] document_url {}]
+                    if {$url ne {}} {return $url}
+                }
+            }
+        }
+        ::ttrek::web::payments::fail 404 "Document unavailable."
     }
 
     # Stripe scopes refunds to the charge. Follow all pages, including partial and pending refunds.
@@ -245,6 +270,14 @@ oo::define ::ttrek::web::payments::Service {
         if {$resource in {charges payment_intents} && $charge ne {}} {
             dict set summary refunds [my ChargeRefunds $charge]
         }
+        set document {}
+        set mode [dict get $config stripe_document_link_mode]
+        if {$documents || $resource eq "invoices" || $mode eq "receipt"} {
+            set document [my Document $resource $object]
+            if {$document ne {}} {
+                dict set summary document [dict merge [dict remove $document document_url] [list mode $mode]]
+            }
+        }
         set tag [my Tag $resource [dict get $object id]]
         set context [list billing $owner $resource $tag]
         set transaction [expr {$resource eq "payment_intents" || ($resource eq "charges" && [dict getdef $object payment_intent {}] eq {})}]
@@ -259,7 +292,8 @@ oo::define ::ttrek::web::payments::Service {
                     [dict filter $params key summary seen resource external account transaction]
             }
         }
-        if {$documents} {return [dict merge $summary [my Document $resource $object]]}
+        dict unset summary document
+        if {$documents} {return [dict merge $summary [dict filter $document key document_url document_label]]}
         return $summary
     }
 
@@ -295,9 +329,15 @@ oo::define ::ttrek::web::payments::Service {
             dict set params resource $resource
         }
         set rows {}
-        foreach r [my Select wp_billing {summary,external_id,resource} $filter $params {created_at DESC,id DESC} 10] {
+        foreach r [my Select wp_billing {id,summary,external_id,resource} $filter $params {created_at DESC,id DESC} 10] {
             set context [list billing $owner [dict get $r resource] [dict get $r external_id]]
-            lappend rows [my Unseal $context [dict get $r summary]]
+            set row [my Unseal $context [dict get $r summary]]
+            if {[dict getdef $row document mode {}] eq [dict get $config stripe_document_link_mode]} {
+                dict set row document_record [dict get $r id]
+                dict set row document_label [dict get $row document document_label]
+            }
+            dict unset row document
+            lappend rows $row
         }
         return [dict create rows $rows next "" cached 1]
     }

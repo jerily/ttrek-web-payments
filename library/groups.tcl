@@ -70,13 +70,22 @@ oo::define ::ttrek::web::payments::Service {
         return $state
     }
 
+    method StoredGroups {account} {
+        if {[dict getdef $account group_summary {}] eq {}} {return {}}
+        my Unseal [list groups [dict get $account id]] [dict get $account group_summary]
+    }
+
     # Safe interpreter callers can inspect only their own account and resume their own order.
-    method group_status {uid group} {
+    method group_status {uid group {refresh false}} {
         if {$uid eq {}} {::ttrek::web::payments::fail 403 "Sign in to view billing."}
         if {![regexp {^[A-Za-z0-9_-]{1,128}$} $group]} {::ttrek::web::payments::fail 422 "Invalid subscription group."}
         set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
         if {$row eq {}} {return [dict create state available]}
-        dict filter [my BillingGroup [my OpenAccount $row] $group] key state checkout_url
+        if {$refresh} {return [dict filter [my BillingGroup [my OpenAccount $row] $group] key state checkout_url]}
+        set snapshot [my StoredGroups $row]
+        if {[dict exists $snapshot groups $group]} {return [dict get $snapshot groups $group]}
+        if {[dict getdef $row customer {}] ne {}} {return [dict create state unavailable]}
+        return [dict create state available]
     }
 
     method BillingGroup {account group} {
