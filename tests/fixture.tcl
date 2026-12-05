@@ -136,7 +136,18 @@ oo::class create TestStripe {
             else {dict set objects $resource $id status canceled}
             return [dict get $objects $resource $id]
         }
+        if {$resource eq "invoices" && $action eq "update"} {
+            if {[dict get $objects invoices $id status] ne "draft" || [dict get $params auto_advance] ne "false"} {
+                error "expected a manually managed draft"
+            }
+            my put invoices [dict merge [my get invoices $id] $params]
+            return [my get invoices $id]
+        }
         if {$resource eq "invoices" && $action eq "finalize"} {
+            set customer [dict get $objects invoices $id customer]
+            if {[dict get $objects invoices $id collection_method] eq "send_invoice" && [dict getdef $objects customers $customer email {}] eq {}} {
+                error "The customer needs a valid email when collection_method=send_invoice."
+            }
             if {[dict get $params auto_advance] ne "false"} {error "unexpected automatic collection"}
             dict set objects invoices $id status open
             dict set objects invoices $id hosted_invoice_url https://invoice.stripe.com/i/acct_fixture/$id
@@ -168,11 +179,12 @@ oo::class create TestStripe {
         switch -- $resource {
             invoices {
                 if {[dict get $params pending_invoice_items_behavior] ne "exclude" ||
-                    [dict get $params auto_advance] ne "false" || [dict get $params collection_method] ne "send_invoice"} {
+                    [dict get $params auto_advance] ne "false" || [dict get $params collection_method] ne "charge_automatically" ||
+                    [dict exists $params days_until_due]} {
                     error "unexpected invoice collection settings"
                 }
                 set object [dict merge $object [dict create object invoice number INV-$id metadata [list web_payments_order [dict get $params {metadata[web_payments_order]}]] \
-                    currency [dict get $params currency] status draft lines {data {}} total 0 amount_due 0 amount_remaining 0]]
+                    collection_method [dict get $params collection_method] currency [dict get $params currency] status draft lines {data {}} total 0 amount_due 0 amount_remaining 0]]
             }
             invoice_items {
                 set invoice [dict get $params invoice]

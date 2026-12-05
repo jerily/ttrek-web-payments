@@ -1,5 +1,5 @@
 oo::define ::ttrek::web::payments::Service {
-    # Recover a draft after Stripe's create idempotency key may have expired.
+    # Resume issuance when a previous create attempt has no locally recorded invoice ID.
     method FindOrderInvoice {customer order started} {
         set params [list customer $customer {created[gte]} [expr {$started - 300}] limit 100]
         while {1} {
@@ -24,14 +24,16 @@ oo::define ::ttrek::web::payments::Service {
         set currency [dict get $row quote currency]
         set id [dict getdef $row invoice_id {}]
         if {$id eq {}} {
-            set now [clock seconds]
-            my Update wp_orders {invoice_started_at :now} "$owned AND invoice_started_at=0" [dict merge $params [list now $now]]
-            set started [dict get [lindex [my Select wp_orders invoice_started_at {id=:id} [dict create id $order]] 0] invoice_started_at]
+            set started [dict get $row invoice_started_at]
             set invoice {}
-            if {$now - $started >= 82800} {set invoice [my FindOrderInvoice $customer $order $started]}
+            if {$started} {
+                set invoice [my FindOrderInvoice $customer $order $started]
+            } else {
+                my Update wp_orders {invoice_started_at :now} "$owned AND invoice_started_at=0" [dict merge $params [list now [clock seconds]]]
+            }
             if {$invoice eq {}} {
-                set invoice [$stripe invoices create -idempotency_key invoice_$order -params [list customer $customer \
-                    currency $currency auto_advance false collection_method send_invoice days_until_due 1 \
+                set invoice [$stripe invoices create -idempotency_key hosted_invoice_$order -params [list customer $customer \
+                    currency $currency auto_advance false collection_method charge_automatically \
                     pending_invoice_items_behavior exclude {automatic_tax[enabled]} false {metadata[web_payments_order]} $order]]
             }
             set id [dict get $invoice id]
@@ -48,6 +50,10 @@ oo::define ::ttrek::web::payments::Service {
             error "Invoice does not match the billing order"
         }
         if {[dict get $invoice status] eq "draft"} {
+            if {[dict get $invoice collection_method] ne "charge_automatically"} {
+                set invoice [$stripe invoices update $id -idempotency_key collection_$order \
+                    -params {collection_method charge_automatically auto_advance false}]
+            }
             if {![llength [dict get $invoice lines data]]} {
                 $stripe invoice_items create -idempotency_key line_$order -params [list customer $customer invoice $id \
                     amount $amount currency $currency description $description discountable false]
@@ -56,7 +62,7 @@ oo::define ::ttrek::web::payments::Service {
             if {[dict get $invoice total] != $amount || [dict get $invoice currency] ne $currency ||
                 [dict get $invoice amount_due] != $amount} {error "Invoice amount does not match the settled purchase"}
             if {[dict get $invoice status] eq "draft"} {
-                set invoice [$stripe invoices finalize $id -idempotency_key finalize_$order -params {auto_advance false}]
+                set invoice [$stripe invoices finalize $id -idempotency_key finalize_hosted_$order -params {auto_advance false}]
             }
         }
         if {[dict get $invoice status] eq "open" && [dict get $invoice total] == $amount &&

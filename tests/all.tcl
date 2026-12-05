@@ -237,6 +237,23 @@ test invoice-recover-draft {polling reports payment success and a later webhook 
         [$stripe count payment_intents create] [$stripe count invoices attach_payment]
 } -cleanup stop -result {succeeded 1 1 1 1 1}
 
+test invoice-resume-email-less-order {reuse a pending draft and expose its paid invoice URL without emailing or charging again} -setup start -body {
+    set order [dict get [$service order_checkout $uid 1200 usd] id]
+    $service submit $uid $order
+    set pi [dict get [stored orders $order] remote]
+    set obj [dict replace [$stripe get payment_intents $pi] status succeeded]
+    set customer [dict get $obj customer]
+    update_fixture_order $order [dict create invoice_started_at [clock seconds]]
+    $stripe put invoices [dict create id in_pending customer $customer metadata [list web_payments_order $order] \
+        status draft collection_method send_invoice currency usd total 1200 amount_due 1200 amount_remaining 1200 lines {data {{id il_paid}}}]
+    $service webhook {*}[delivery $obj]
+    set invoice [$stripe get invoices in_pending]
+    set row [lindex [dict get [$service history $uid invoices] rows] 0]
+    list [dict getdef [$stripe get customers $customer] email {}] [dict get $invoice collection_method] [dict get $invoice status] \
+        [dict get $row document_url] [$stripe count invoices create] [$stripe count invoice_items create] \
+        [$stripe count invoices send] [$stripe count invoices pay] [$stripe count payment_intents create]
+} -cleanup stop -result {{} charge_automatically paid https://invoice.stripe.com/i/acct_fixture/in_pending 0 0 0 0 1}
+
 test refund-event-cache {a refund webhook refreshes the customer's payment and charge during an outage} -setup {
     start
     $stripe existing cus_refund
