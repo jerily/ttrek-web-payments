@@ -57,9 +57,12 @@ oo::define ::ttrek::web::payments::Service {
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
         set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
         set context [::ttrek::web::core::page_layout $context $requestContext]
-        if {$view eq "checkout" && [lindex [dict get $fields mode] 1] ne "setup" &&
-            [dict get $config use_stripe_customer_session] && [dict getdef [my Account $uid] customer {}] ne {}} {
-            dict set context customer_session_url [list S $prefix/customer-session]
+        if {$view eq "checkout" && [lindex [dict get $fields mode] 1] ne "setup"} {
+            set cards {}
+            dict for {id card} [my CheckoutCards [my Account $uid]] {
+                lappend cards [::ttrek::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
+            }
+            dict set context saved_cards [list L $cards]
         }
         if {$view eq "checkout" || [lindex [dict getdef $fields recover {BOOL 0}] 1]} {
             dict set context stripe_module [list S [dict get [::ttrek::web::components::resolve stripe-js] module]]
@@ -98,13 +101,6 @@ oo::define ::ttrek::web::payments::Service {
             csrf [list S $csrf] prefix [list S $prefix] key [list S [dict get $config stripe_publishable_key]]]
         foreach attr {id mode link_wallet allowed_payment_methods} {dict set view $attr [list S [dict get $flow $attr]]}
         foreach attr {currency amount interval count credits setup_future_usage} {dict set view $attr [list S [dict getdef $terms $attr ""]]}
-        if {[dict get $flow mode] ne "setup" && ![dict get $config use_stripe_customer_session]} {
-            set cards {}
-            dict for {id card} [my CheckoutCards [my Account $uid]] {
-                lappend cards [::ttrek::web::payments::strings [dict create id $id label [dict get $card label] detail [dict get $card detail]]]
-            }
-            dict set view saved_cards [list L $cards]
-        }
         set display ""
         if {[dict exists $terms amount]} {set display [::ttrek::web::payments::money [dict get $terms amount] [dict get $terms currency]]}
         dict set view total [list S $display]
@@ -311,18 +307,6 @@ oo::define ::ttrek::web::payments::Service {
                 set response [::ttrek::web::payments::redirect $url]
                 dict set response headers cache-control {private, no-store}
                 dict set response headers referrer-policy no-referrer
-                return $response
-            }
-            customer_session {
-                set customer [dict getdef [my Account $uid] customer {}]
-                if {![dict get $config use_stripe_customer_session] || $customer eq {}} {
-                    ::ttrek::web::payments::fail 403 "Saved-card selection is unavailable for this checkout."
-                }
-                set session [$stripe customer_sessions create -params [list customer $customer \
-                    {components[payment_element][enabled]} true {components[payment_element][features][payment_method_redisplay]} enabled]]
-                set response [::ttrek::web::core::response 200 [::tjson::typed_to_json \
-                    [::ttrek::web::payments::strings [dict create client_secret [dict get $session client_secret]]]] application/json]
-                dict set response headers cache-control {private, no-store}
                 return $response
             }
             submit - recover {

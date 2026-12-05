@@ -1,12 +1,11 @@
 "use strict";
 
 // Keep card data inside Stripe's iframe; submit billing fields directly to Stripe.
-function cardEntry(form, stripe, customerSession, onReady) {
+function cardEntry(form, stripe, onReady) {
     const mode = form.dataset.mode;
     const options = {mode, currency: form.dataset.currency, allowedPaymentMethodTypes: ["card"]};
     if (form.dataset.setupFutureUsage) options.setupFutureUsage = form.dataset.setupFutureUsage;
     if (mode !== "setup") options.amount = Number(form.dataset.amount);
-    if (customerSession) options.customerSessionClientSecret = customerSession;
     const elements = stripe.elements(options);
     const inputs = Array.from(form.querySelectorAll("[data-billing]"));
     const addressKeys = new Set(["line1", "line2", "city", "state", "country", "postal_code"]);
@@ -29,16 +28,6 @@ function cardEntry(form, stripe, customerSession, onReady) {
             link: form.dataset.linkWallet === "auto" ? "auto" : "never"
         }
     });
-    let savedCard = false;
-    if (customerSession) {
-        payment.on("change", event => {
-            savedCard = Boolean(event.value?.payment_method);
-            for (const input of inputs) {
-                input.disabled = savedCard;
-                input.closest("label").hidden = savedCard;
-            }
-        });
-    }
     payment.on("ready", onReady);
     payment.on("loaderror", () => {document.querySelector("#error").textContent = form.dataset.paymentFieldsCouldNotLoad;});
     payment.mount("#payment-element");
@@ -64,11 +53,9 @@ function cardEntry(form, stripe, customerSession, onReady) {
             elements, clientSecret: step.client_secret, redirect: "if_required",
             confirmParams: {return_url: new URL(form.dataset.return, location.origin).href}
         };
-        if (!savedCard) {
-            const data = {billing_details: details};
-            if (mode === "setup" || options.setupFutureUsage === "off_session") data.allow_redisplay = "always";
-            confirmation.confirmParams.payment_method_data = data;
-        }
+        const data = {billing_details: details};
+        if (mode === "setup" || options.setupFutureUsage === "off_session") data.allow_redisplay = "always";
+        confirmation.confirmParams.payment_method_data = data;
         const result = step.mode === "setup"
             ? await stripe.confirmSetup(confirmation)
             : await stripe.confirmPayment(confirmation);
@@ -78,7 +65,7 @@ function cardEntry(form, stripe, customerSession, onReady) {
 
 // Mount Elements on first use of card entry. Stored cards confirm on-session
 // with the method verified by the server and need no card-entry fields.
-function checkout(form, stripe, customerSession) {
+function checkout(form, stripe) {
     const picker = form.elements.namedItem("saved_card");
     const button = form.querySelector("button");
     const element = form.querySelector("#payment-element");
@@ -94,7 +81,7 @@ function checkout(form, stripe, customerSession) {
         }
         button.disabled = !saved && !ready;
         if (!saved && !enterCard) {
-            enterCard = cardEntry(form, stripe, customerSession, () => {
+            enterCard = cardEntry(form, stripe, () => {
                 ready = true;
                 if (!picker?.disabled) button.disabled = false;
             });
@@ -123,8 +110,8 @@ function checkout(form, stripe, customerSession) {
 }
 
 // Request only the signed-in buyer's existing checkout or pending reload.
-async function requestStep(form, body = new URLSearchParams(new FormData(form)), url = form.action) {
-    const response = await fetch(url, {
+async function requestStep(form, body = new URLSearchParams(new FormData(form))) {
+    const response = await fetch(form.action, {
         method: "POST", credentials: "same-origin", body
     });
     if (!response.ok) throw new Error(await response.text());
@@ -164,18 +151,7 @@ async function startBilling(moduleUrl) {
             message.textContent = form.dataset.stripeCouldNotLoadRefreshToTryAgain;
             return;
         }
-        let customerSession;
-        if (form.dataset.customerSessionUrl) {
-            try {
-                const body = new URLSearchParams({csrf: new FormData(form).get("csrf")});
-                const session = await requestStep(form, body, form.dataset.customerSessionUrl);
-                customerSession = session.client_secret;
-            } catch (error) {
-                message.textContent = error.message || form.dataset.paymentFieldsCouldNotLoad;
-                return;
-            }
-        }
-        submit = checkout(form, stripe, customerSession);
+        submit = checkout(form, stripe);
     }
     form.addEventListener("submit", async (event) => {
         event.preventDefault();

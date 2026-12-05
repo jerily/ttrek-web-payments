@@ -28,13 +28,17 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Refresh the currently attached card even if its attachment webhook was missed.
-    method SyncIntentCard {account customer intent} {
+    method SyncIntentCard {account customer intent {fresh false}} {
         set method [dict getdef $intent payment_method ""]
-        if {[dict exists $method id]} {set method [dict get $method id]}
         if {$method eq ""} {return}
-        try {
-            set card [$stripe customers retrieve_payment_method $customer $method]
-        } trap {STRIPE HTTP 404} {} {return}
+        set card $method
+        if {[dict exists $card id]} {set method [dict get $card id]}
+        # A webhook snapshot may predate a detachment. Only trust an expansion from a fresh retrieval.
+        if {!$fresh || ![dict exists $card id]} {
+            try {
+                set card [$stripe customers retrieve_payment_method $customer $method]
+            } trap {STRIPE HTTP 404} {} {return}
+        }
         if {[dict get $card id] eq $method && [dict getdef $card customer ""] eq $customer && [dict get $card type] eq "card"} {
             my SaveSummary $account payment_methods $card
         }

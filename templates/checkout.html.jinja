@@ -8,7 +8,6 @@
   {% if total %}<p class="total">{{ total }}{% if interval %} {{ widget("payments_ui:every_count_interval_s") | replace("%count%", count | e) | replace("%interval%", widget("payments_ui:" ~ interval)) }}{% endif %}</p>{% endif %}
   {% if credits and credits != "0" %}<p>{{ widget("payments_ui:credits_account_credits") | replace("%credits%", credits | e) }}</p>{% endif %}
   <form id="checkout" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
-        {% if customer_session_url %}data-customer-session-url="{{ customer_session_url }}"{% endif %}
         {% if setup_future_usage %}data-setup-future-usage="{{ setup_future_usage }}"{% endif %}
         data-allowed-payment-methods="{{ allowed_payment_methods }}"
         data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">

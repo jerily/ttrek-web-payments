@@ -27,11 +27,6 @@
       "default": "hidden",
       "summary": "Use separate to show Payments, Charges, and Refunds, or hidden to omit them."
     },
-    "settings.use_stripe_customer_session": {
-      "type": "boolean",
-      "default": false,
-      "summary": "Let buyers choose a saved payment method or enter a new card in Stripe’s Payment Element."
-    },
     "settings.subscription_switch_mode": {
       "type": "string",
       "default": "immediate",
@@ -132,15 +127,6 @@
       "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "document"],
       "access": {"signedIn": true},
       "operations": {"POST": "schemas/operations.json#/document"}
-    },
-    {
-      "id": "customer_session",
-      "summary": "Start a saved payment method session.",
-      "methods": ["POST"],
-      "path": "/customer-session",
-      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "customer_session"],
-      "access": {"signedIn": true},
-      "operations": {"POST": "schemas/operations.json#/customer_session"}
     },
     {
       "id": "refresh",

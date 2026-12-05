@@ -28,10 +28,14 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
     if {$operation in {checkout_submit checkout_recover}} {
         if {$operation ni $checkoutActions} {throw {TTREK DATA 403} "Checkout operation unavailable."}
-        lassign $args checkout cancel
-        if {![regexp {^checkout_[A-Za-z0-9]{27}$} $checkout] || ($operation eq "checkout_submit" && [llength $args] != 1) ||
-            ($operation eq "checkout_recover" && ([llength $args] != 2 || ![string is boolean -strict $cancel]))} {
-            throw {TTREK DATA 422} "Expected checkout ID and, for recovery, a cancellation flag."
+        lassign $args checkout option
+        if {![regexp {^checkout_[A-Za-z0-9]{27}$} $checkout]} {throw {TTREK DATA 422} "Invalid checkout ID."}
+        if {$operation eq "checkout_submit"} {
+            if {[llength $args] ni {1 2} || ![regexp {^(bill_[A-Za-z0-9]{27})?$} $option]} {
+                throw {TTREK DATA 422} "Expected a checkout ID and optional saved card ID."
+            }
+        } elseif {[llength $args] != 2 || ![string is boolean -strict $option]} {
+            throw {TTREK DATA 422} "Expected a checkout ID and a cancellation flag."
         }
         tailcall {*}$backend $operation {*}$args
     }

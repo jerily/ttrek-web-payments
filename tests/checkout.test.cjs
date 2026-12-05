@@ -8,14 +8,13 @@ const source = fs.readFileSync(path.join(__dirname, "../assets/checkout.js"), "u
 
 // Execute the shipped browser script with the DOM and the Stripe.js boundary supplied by the test.
 async function browser(mode, profile, options = {}) {
-    const {step = mode, linkWallet, allowedPaymentMethods, customerSessionUrl, picker, setupFutureUsage, loaderSource, loadFailure} = options;
+    const {step = mode, linkWallet, allowedPaymentMethods, picker, setupFutureUsage, loaderSource, loadFailure} = options;
     const calls = [];
     const button = {disabled: true};
     const message = {};
     const location = {origin: "https://billing.example", assign(value) {calls.push(["return", value]);}};
     let submit;
     let ready;
-    let change;
     const inputs = Object.entries(profile).map(([key, value]) => {
         const label = {};
         return {dataset: {billing: key}, value, closest: () => label};
@@ -24,7 +23,7 @@ async function browser(mode, profile, options = {}) {
         id: mode === "recover" ? "recover" : "checkout",
         elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
-        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", customerSessionUrl, mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: selector => selector === "button" ? button : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -35,7 +34,7 @@ async function browser(mode, profile, options = {}) {
             return {
                 create(type, config) {
                     calls.push(["createElement", type, config]);
-                    return {mount() {ready();}, on(event, fn) {if (event === "ready") ready = fn; if (event === "change") change = fn;}};
+                    return {mount() {ready();}, on(event, fn) {if (event === "ready") ready = fn;}};
                 },
                 async submit() {calls.push(["validate"]); return state.validation || {};}
             };
@@ -92,7 +91,7 @@ async function browser(mode, profile, options = {}) {
         if (loadFailure === "module") throw new Error("missing module");
         return loader;
     }});
-    return {calls, requests, state, message, form, button, inputs, select: value => change({value}), submit: () => submit({preventDefault() {}})};
+    return {calls, requests, state, message, form, button, inputs, submit: () => submit({preventDefault() {}})};
 }
 
 for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["payment", "payment", "confirmPayment"],
@@ -164,36 +163,6 @@ test("invalid Elements input leaves the checkout local", async () => {
     assert.deepEqual(ctx.calls.map(call => call[0]), ["elements", "createElement", "validate"]);
     assert.equal(ctx.message.textContent, "Check your card details.");
     assert.equal(ctx.button.disabled, false);
-});
-
-test("saved card skips external billing fields and a new card restores them", async () => {
-    const ctx = await browser("payment", {postal_code: ""}, {allowedPaymentMethods: "card", customerSessionUrl: "/billing/customer-session"});
-    assert.deepEqual(ctx.calls[0], ["fetch", "/billing/customer-session", "csrf=proof"]);
-    assert.equal(ctx.calls[1][1].customerSessionClientSecret, "secret_fixture");
-    ctx.select({type: "card", payment_method: {id: "pm_saved"}});
-    assert.equal(ctx.inputs[0].disabled, true);
-    assert.equal(ctx.inputs[0].closest("label").hidden, true);
-    await ctx.submit();
-    const params = ctx.calls.find(call => call[0] === "confirmPayment")[1].confirmParams;
-    assert.equal(params.payment_method_data, undefined);
-    ctx.select({type: "card"});
-    assert.equal(ctx.inputs[0].disabled, false);
-    assert.equal(ctx.inputs[0].closest("label").hidden, false);
-});
-
-test("a declined saved card can be replaced on the same checkout", async () => {
-    const ctx = await browser("payment", {postal_code: "90210"}, {allowedPaymentMethods: "card", customerSessionUrl: "/billing/customer-session"});
-    ctx.select({type: "card", payment_method: {id: "pm_saved"}});
-    ctx.state.confirmation = {error: {message: "Choose another card."}};
-    await ctx.submit();
-    assert.equal(ctx.message.textContent, "Choose another card.");
-    assert.equal(ctx.button.disabled, false);
-    ctx.select({type: "card"});
-    ctx.state.confirmation = {};
-    await ctx.submit();
-    assert.equal(ctx.calls.filter(call => call[0] === "return").length, 1);
-    assert.deepEqual(ctx.calls.filter(call => call[0] === "fetch").map(call => call[2]),
-        ["csrf=proof", "csrf=proof&order=checkout_fixture", "csrf=proof&order=checkout_fixture"]);
 });
 
 for (const [mode, step, confirm] of [["payment", "payment", "confirmCardPayment"],

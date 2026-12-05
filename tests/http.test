@@ -241,34 +241,6 @@ test mount-layout-renderer {renderer owns loading and receives the template name
     dict get [browse GET /billing] body
 } -cleanup {stop_http; rename render_payment {}} -result {host billing.html.jinja /billing Billing /billing/assets 1}
 
-test saved-checkout {only the signed-in buyer's customer session reaches the checkout page} -setup {start_http {use_stripe_customer_session true}} -body {
-    set setup [dict get [$service checkout $uid] id]
-    $service submit $uid $setup
-    set buyer [dict get [$stripe create_params $setup] customer]
-    $service submit other [dict get [$service checkout other] id]
-    oo::objdefine $stripe method customer_sessions {action option fields} {
-        if {$action ne "create" || $option ne "-params" ||
-            [dict get $fields {components[payment_element][features][payment_method_redisplay]}] ne "enabled"} {
-            error "Expected a redisplay session"
-        }
-        incr ::customerSessions
-        return [dict create client_secret session_for_[dict get $fields customer]]
-    }
-    set id [dict get [$service order_checkout $uid 42000 usd] id]
-    set ::customerSessions 0
-    set before [$stripe call_count]
-    set result {}
-    foreach path [list /billing/orders/$id /billing/checkout/monthly /billing/save-method] {
-        set page [browse GET $path]
-        lappend result [dict get $page statusCode] [string match {*data-customer-session-url="/billing/customer-session"*} [dict get $page body]]
-    }
-    set denied [browse POST /billing/customer-session {csrf wrong}]
-    lappend result $::customerSessions [expr {$before == [$stripe call_count]}] [dict get $denied statusCode]
-    set response [browse POST /billing/customer-session [list csrf $csrf]]
-    lappend result [dict get $response headers cache-control] $::customerSessions \
-        [expr {[dict get [::tjson::json_to_simple [dict get $response body]] client_secret] eq "session_for_$buyer"}]
-} -cleanup {unset ::customerSessions; stop_http} -result {200 1 200 1 200 0 0 1 403 {private, no-store} 1 1}
-
 test reserved-checkout {browser opens the existing buyer-scoped frozen quote} -setup start_http -body {
     set id [dict get [$service order_checkout $uid 42000 usd] id]
     set other [dict get [$service order_checkout another-buyer 100 eur] id]
@@ -445,7 +417,8 @@ test local-card-retry {an interrupted create replays the initial choice and a bo
     set update [::tpersist::db_values [::tpersist::db_update wp_orders] [dict create remote [::tpersist::db_null]] -expressions]
     ::tpersist::db_execute $httpDb [::tpersist::db_where $update -expr {id=:id}] -params [dict create id $id]
     catch {$service submit $uid $id $second} msg opts
-    set replay [$service submit $uid $id $first]
+    # The reconciliation worker knows the checkout ID alone.
+    set replay [$service submit $uid $id]
     set replacement [$service submit $uid $id $second]
     set newCard [$service submit $uid $id]
     list [dict get $opts -errorcode] [expr {$initial eq $replay}] \

@@ -100,7 +100,7 @@ oo::define ::ttrek::web::payments::Service {
 
     method SelectedCard {account kind billingId} {
         if {$billingId eq ""} {return ""}
-        if {$kind eq "setup" || [dict get $config use_stripe_customer_session]} {
+        if {$kind eq "setup"} {
             ::ttrek::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
         }
         set cards [my CheckoutCards $account $billingId]
@@ -116,7 +116,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Create or recover the authenticated user's intent only when the form is submitted.
-    method submit {uid order {billingId {}}} {
+    method submit {uid order {billingId original}} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id] now [clock seconds]]
         set row [lindex [my Select wp_orders {*} \
@@ -133,7 +133,16 @@ oo::define ::ttrek::web::payments::Service {
         set remote [dict getdef $row remote ""]
         if {[dict get $row status] eq "paid"} {return [dict create mode complete]}
         if {[dict get $row status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
-        set selected [my SelectedCard $account $kind $billingId]
+        # A worker replaying a lost create response must use the original parameters.
+        set replay [expr {$billingId eq "original" && $remote eq {} && [dict get $row sent_at]}]
+        if {$billingId eq "original"} {
+            set billingId [expr {$replay ? [dict getdef $terms saved_card {}] : {}}]
+        }
+        if {$replay && [dict exists $terms saved_method]} {
+            set selected [my Unseal [list checkout_method $order] [dict get $terms saved_method]]
+        } else {
+            set selected [my SelectedCard $account $kind $billingId]
+        }
         set group [dict getdef $terms subscription_group {}]
         if {$remote eq {}} {
             if {($group eq {} || ![dict get $row sent_at]) && [clock seconds] - [dict get $row created_at] >= 82800} {
@@ -164,6 +173,7 @@ oo::define ::ttrek::web::payments::Service {
             if {![dict get $row sent_at]} {
                 if {$kind in {payment setup}} {dict set terms allowed_payment_method_types {card}}
                 dict set terms saved_card $billingId
+                if {$selected ne {}} {dict set terms saved_method [my Seal [list checkout_method $order] $selected]}
                 dict set params quote $terms
                 my Update wp_orders {sent_at :now status 'sending' quote :quote} {id=:id AND sent_at=0 AND status='ready'} \
                     [dict filter $params key now quote id]
@@ -240,8 +250,10 @@ oo::define ::ttrek::web::payments::Service {
         if {[dict get $row status] eq "canceled"} {return canceled}
         set remote [dict getdef $row remote ""]
         if {$remote eq ""} {return unbound}
-        set intent [$stripe payment_intents retrieve $remote]
         set terms [dict get $row quote]
+        set options {}
+        if {[dict exists $terms setup_future_usage]} {set options [list -params {{expand[]} payment_method}]}
+        set intent [$stripe payment_intents retrieve $remote {*}$options]
         if {[dict get $intent id] ne $remote || [dict get $intent customer] ne [dict get $account customer] ||
             [dict get $intent livemode] != $live || [dict getdef $intent metadata web_payments_order ""] ne $order ||
             [dict get $intent amount] != [dict get $terms amount] || [dict get $intent currency] ne [dict get $terms currency]} {
@@ -258,7 +270,10 @@ oo::define ::ttrek::web::payments::Service {
             }
         }
         if {[dict get $intent status] eq "succeeded"} {
-            ::tpersist::db_transaction $db {my Credit $row $intent}
+            ::tpersist::db_transaction $db {
+                my Credit $row $intent
+                if {[dict exists $terms setup_future_usage]} {my SyncIntentCard $account [dict get $account customer] $intent true}
+            }
             return [my SettledStatus $account $row]
         }
         return [dict get $intent status]

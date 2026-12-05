@@ -28,7 +28,6 @@ Run `initdb` during deployment before starting workers. On an existing database 
 | `subscription_switch_mode` | `immediate` (default), `next_renewal`, or `disabled` for customer changes within a subscription group. |
 | `cancellation_modes` | `{period_end}` by default. Allow `immediate`, both modes, or `{}` to disable cancellation. |
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
-| `use_stripe_customer_session` | Defaults to `false`. Checkout lists eligible saved cards from the buyer’s local billing records. Set to `true` to use Stripe’s Payment Element saved-card picker. |
 | `stripe_usage` | With the default `off_session`, new one-time checkouts save the card for future use. With `on_session`, one-time checkout does not request saving. Explicit save-card checkouts use the configured value as their SetupIntent usage. |
 | `stripe_document_link_mode` | `hosted_invoice` (default) links to the Stripe invoice page and issues invoices for new one-time purchases and reloads. `receipt` links payments and charges to their Stripe receipts and invoices to their hosted pages. `off` hides the links. |
 | `billing_history_layout` | `separate` shows Payments, Charges, and Refunds when they have records. `hidden` skips all three sections and their history requests. Defaults to `hidden` with `hosted_invoice` and `separate` with `receipt` or `off`. |
@@ -123,9 +122,9 @@ Call `$service payment_status $uid $id` from an explicit status-check POST or a 
 
 ## Checkout and events
 
-Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
+Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Verifying a successful one-time payment also records its attached card when the checkout requested saving, so the next checkout can display it before a webhook arrives. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
 
-A storefront with its own checkout can call `$service install_history $router` on a prepared service with `-user`. This mounts the authenticated billing history and stylesheet at its configured prefix. Its Billing page reads the member's saved history. It also registers the authenticated refresh and checkout customer-session POST routes.
+A storefront with its own checkout can call `$service install_history $router` on a prepared service with `-user`. This mounts the authenticated billing history and stylesheet at its configured prefix. Its Billing page reads the member's saved history. It also registers the authenticated refresh and document POST routes.
 
 Opening checkout reserves a local quote. Submit checks the quote and creates the intent. For a locally selected card, the server verifies it with Stripe for the signed-in customer before returning the on-session confirmation step. Card entry uses Stripe Elements. Retrying the same submission reuses the original Stripe object. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::ttrek::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing shows sections that contain records or an actionable subscription notice.
 
@@ -170,4 +169,4 @@ See the [safe interpreter payments command reference](https://github.com/jerily/
 
 ### Standalone checkout submission and recovery
 
-When the standalone host grants a handler access to a buyer’s order, `payments checkout_submit $checkoutId` submits that checkout and returns its payment flow. During reconciliation, `payments checkout_recover $checkoutId $cancel` reads the provider status and can request cancellation when `$cancel` is true. Each operation requires its own route or worker grant and the checkout bound to that buyer and order.
+When the standalone host grants a handler access to a buyer’s order, `payments checkout_submit $checkoutId ?savedCardId?` submits that checkout and returns its payment flow. During reconciliation, `payments checkout_recover $checkoutId $cancel` reads the provider status and can request cancellation when `$cancel` is true. Each operation requires its own route or worker grant and the checkout bound to that buyer and order.
