@@ -110,6 +110,12 @@ With `hosted_invoice`, **view** opens Stripe’s hosted page for a paid invoice.
 
 Trusted support tooling can call `$service support_lookup ACCT-123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account. An unknown reference returns an empty dictionary.
 
+## Billing in a safe interpreter
+
+A signed-in handler reads the same data as the billing page with `payments billing_summary` and `payments catalog`. Pass `history_only` to `billing_summary` for the support ID and configured history sections alone. Each section contains up to ten local rows. Use `payments saved_cards` for eligible local card IDs and labels and `payments checkout_details $checkoutId` for the buyer’s reserved checkout. These reads use local storage. The existing Refresh, View document, and subscription-management buttons submit to their native POST routes.
+
+Use `payments offer_checkout $key` to reserve a one-time or recurring catalog offer and `payments setup_checkout` to reserve a save-card checkout. Both return the local `id` and `checkout_url`. Use `payments reload_form` to render automatic reload consent. It supplies the native POST action, the quoted `reload_pack` values and the card IDs accepted by that form, along with the buyer’s current settings.
+
 ## One-time payments for a host order
 
 A storefront can create a service with `prepare_mount -store $store -config $config -secret_config $secrets`. Hosts sharing an application transaction can pass `-table_schema` to qualify billing tables in a PostgreSQL schema or attached SQLite database. Matching Stripe keys can come from configuration or from `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY`. Each nonempty configuration value takes precedence over its corresponding variable. The mounted billing routes also require a webhook signing secret.
@@ -129,6 +135,12 @@ A storefront with its own checkout can call `$service install_history $router` o
 Opening checkout reserves a local quote. Submit checks the quote and creates the intent. For a locally selected card, the server verifies it with Stripe for the signed-in customer before returning the on-session confirmation step. Card entry uses Stripe Elements. Retrying the same submission reuses the original Stripe object. Subscriptions confirm their own first invoice or pending setup. For existing Stripe customers, the host can call `::ttrek::web::payments::link_customer $billing $userId $customerId` after establishing ownership. Billing shows sections that contain records or an actionable subscription notice.
 
 Register the HTTPS endpoint `/billing/webhook` for v1 snapshot events. Subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, and `setup_intent.succeeded`. To update the billing history between visits, also subscribe to charge, invoice, customer.subscription, and payment_method events, plus `refund.created`, `refund.updated`, and `refund.failed` for refund status changes. Supply the original bytes as `request.rawBody`, a base64 body with `isBase64Encoded`, or unchanged UTF-8 text. A verified success credits the purchased pack exactly once.
+
+Run `::ttrek::web::payments::initdb $db` on an existing billing store to add the detached-card marker and the frozen checkout title.
+
+The mount verifies the signature and Stripe mode and resolves the local account before running its listener in a fresh `webhook`-scoped safe interpreter. The default listener calls `payments record_event`. A host can supply Tcl listener code through the trusted `-webhook_handler` option on `mount` or `prepare_mount`. The interpreter exposes the event’s `id`, `type`, `created` and `livemode` in the `event` dictionary. Call `payments record_event` with no arguments to persist the bound delivery. The host acknowledges a handled event once its receipt and local changes commit. A listener error rolls them back so Stripe can retry.
+
+Only webhook code has this write permission. The command takes its account and event from the verified delivery and uses local storage. The native listener owns the existing Stripe lookups and any invoice issuance.
 
 The four browser POST routes verify the session CSRF token and validate submitted fields with `topenapi` before running a payment action. Their request contracts are in [schemas/operations.json](schemas/operations.json).
 
@@ -169,4 +181,4 @@ See the [safe interpreter payments command reference](https://github.com/jerily/
 
 ### Standalone checkout submission and recovery
 
-When the standalone host grants a handler access to a buyer’s order, `payments checkout_submit $checkoutId ?savedCardId?` submits that checkout and returns its payment flow. During reconciliation, `payments checkout_recover $checkoutId $cancel` reads the provider status and can request cancellation when `$cancel` is true. Each operation requires its own route or worker grant and the checkout bound to that buyer and order.
+On a hosted protected POST with the `checkout_submit` capability, or a standalone route bound to the buyer’s order, `payments checkout_submit $checkoutId ?savedCardId?` returns the confirmation step. Pass the local ID from `payments saved_cards` or an empty string for a new card. Reserve and commit the checkout before sending the hosted submission. During standalone reconciliation, `payments checkout_recover $checkoutId $cancel` reads the provider status and can request cancellation when `$cancel` is true. Each operation requires its own route or worker grant and the checkout bound to that buyer and order.

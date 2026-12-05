@@ -22,7 +22,10 @@ oo::define ::ttrek::web::payments::Service {
         return [my NewCheckout $uid $kind $offerKey $title $terms]
     }
 
-    # Host-only API. The application computes the total and freezes its order in the same transaction.
+    method offer_checkout {uid key} {my checkout $uid $key true}
+    method setup_checkout {uid} {my checkout $uid}
+
+    # The application computes the total and freezes its order in the same transaction.
     method order_checkout {uid amount currency} {
         if {![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
             error "expected a positive minor-unit amount and a lowercase currency"
@@ -38,8 +41,8 @@ oo::define ::ttrek::web::payments::Service {
         set id [::ttrek::web::payments::new_id checkout]
         set description {}
         if {$kind eq "payment" && [dict get $config stripe_document_link_mode] eq "hosted_invoice"} {set description $title}
-        my Insert wp_orders {id :id account :account kind :kind offer :offer quote :terms invoice_description :description status 'ready' created_at :now} \
-            [dict create id $id account [dict get $account id] kind $kind offer $offerKey terms $terms description $description now [clock seconds]]
+        my Insert wp_orders {id :id account :account kind :kind offer :offer checkout_title :title quote :terms invoice_description :description status 'ready' created_at :now} \
+            [dict create id $id account [dict get $account id] kind $kind offer $offerKey title $title terms $terms description $description now [clock seconds]]
         return [my CheckoutDetails $id $kind $title $terms]
     }
 
@@ -49,19 +52,28 @@ oo::define ::ttrek::web::payments::Service {
             link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
     }
 
-    # Reopen a buyer's reserved host checkout with the terms used by submit.
+    # Reopen the buyer's frozen quote without consulting Stripe or the current catalog.
     method reserved_order {uid id} {
-        set account [my Account $uid]
-        set row [lindex [my Select wp_orders {kind,quote,status,offer} {account=:account AND id=:id AND ((kind='payment' AND offer='') OR kind='subscription')} \
-            [dict create account [dict get $account id] id $id]] 0]
+        set owner [dict get [my Account $uid] id]
+        set row [lindex [my Select wp_orders {kind,quote,status,checkout_title,invoice_description} \
+            {account=:account AND id=:id AND kind IN ('payment','setup','subscription')} [dict create account $owner id $id]] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         if {[dict get $row status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
-        if {[dict get $row kind] eq "subscription"} {
-            set claim [my Select wp_subscription_groups id {id=:id AND account=:account} [dict create id $id account [dict get $account id]]]
-            if {$claim eq {}} {::ttrek::web::payments::fail 404 "Pending subscription checkout not found."}
-            return [my CheckoutDetails $id subscription "Continue subscription checkout" [dict get $row quote]]
+        set kind [dict get $row kind]
+        set terms [dict get $row quote]
+        if {[dict get $row status] ne "ready" && $kind eq "subscription" && [dict getdef $terms subscription_group {}] ne {}} {
+            if {[my Select wp_subscription_groups id {id=:id AND account=:account} [list id $id account $owner]] eq {}} {
+                ::ttrek::web::payments::fail 404 "Pending subscription checkout not found."
+            }
         }
-        return [my CheckoutDetails $id payment "Order payment" [dict get $row quote]]
+        set title [dict getdef $row checkout_title {}]
+        if {$title eq {}} {
+            set title [dict getdef $row invoice_description {}]
+            if {$title eq {}} {
+                set title [dict get {setup {Save a payment method} payment {Order payment} subscription {Continue subscription checkout}} $kind]
+            }
+        }
+        return [my CheckoutDetails $id $kind $title $terms]
     }
 
     # Store the returned Stripe ID without overwriting an earlier successful webhook.

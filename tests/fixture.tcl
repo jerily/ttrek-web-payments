@@ -286,10 +286,11 @@ proc delivery {object {eventId evt_test} {eventType payment_intent.succeeded}} {
     return [signed_delivery $data $eventId $eventType]
 }
 
-proc signed_delivery {data eventId eventType} {
+proc signed_delivery {data eventId eventType {created {}} {live 0}} {
     set now [clock seconds]
-    set event [list M [dict create id [list S $eventId] object {S event} type [list S $eventType] created [list N $now] \
-        livemode {BOOL 0} data [list M [dict create object [list M $data]]]]]
+    if {$created eq {}} {set created $now}
+    set event [list M [dict create id [list S $eventId] object {S event} type [list S $eventType] created [list N $created] \
+        livemode [list BOOL $live] data [list M [dict create object [list M $data]]]]]
     set bytes [encoding convertto utf-8 [::tjson::typed_to_json $event]]
     set signature [::thashlib::hmac_sha256 -hex whsec_fixture [binary format a*a* "$now." $bytes]]
     return [list $bytes "t=$now,v1=$signature"]

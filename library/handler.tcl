@@ -10,13 +10,41 @@ proc ::ttrek::web::payments::validate_offer {key nickname amount currency interv
     }
 }
 
-# Bind the authenticated buyer before exposing the read-only group lookup.
+# Only these account reads may reach the backend through a GET.
+proc ::ttrek::web::payments::read_account {service uid operation args} {
+    switch -- $operation {
+        catalog {return [$service stored_offers $uid]}
+        saved_cards - billing_summary - checkout_details {return [$service $operation $uid {*}$args]}
+        group_status {tailcall ::ttrek::web::payments::read_group $service $uid $operation {*}$args}
+        default {error "Unknown billing read operation"}
+    }
+}
+
 proc ::ttrek::web::payments::read_group {service uid operation group} {
     if {$operation ne "group_status"} {error "Unknown billing read operation"}
     $service group_status $uid $group
 }
 
+# Form values come from the same stored account and catalog shown to the buyer.
+proc ::ttrek::web::payments::reload_form {prefix summary offers} {
+    set packs {}
+    foreach offer [dict values $offers] {
+        if {[dict exists $offer reload_pack]} {lappend packs [dict filter $offer key name credits amount currency reload_pack]}
+    }
+    set cards {}
+    foreach row [dict getdef $summary sections payment_methods rows {}] {
+        if {[dict get $row type] eq "card"} {lappend cards [dict filter $row key id label]}
+    }
+    return [dict merge [dict filter $summary key automatic enabled minimum agreement] \
+        [dict create action $prefix/auto-reload packs $packs cards $cards]]
+}
+
 proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed backend operation args} {
+    if {$operation eq "record_event" || $allowed eq "webhook"} {
+        if {$allowed ne "webhook" || $operation ne "record_event"} {throw {TTREK DATA 403} "Operation unavailable in this scope."}
+        if {[llength $args]} {throw {TTREK DATA 422} "The webhook supplies the verified event."}
+        tailcall {*}$backend
+    }
     if {$operation eq "availability"} {
         if {[llength $args]} {return -code error -errorcode {TTREK DATA 422} "Expected payments availability without arguments."}
         return [{*}$available]
@@ -51,20 +79,50 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
         set offer [{*}$backend create_offer $key $nickname $amount $currency $interval $group]
         return [dict replace $offer checkout_url $prefix/checkout/$key]
     }
-    if {$operation eq "group_status" && ($allowed in {account_read catalog_admin} || [string is true -strict $allowed])} {
-        if {[llength $args] != 1 || ![regexp {^[A-Za-z0-9_-]{1,128}$} [lindex $args 0]]} {
-            return -code error -errorcode {TTREK DATA 422} "Expected a subscription group."
+    if {$operation in {reload_form catalog saved_cards billing_summary checkout_details group_status}} {
+        if {$allowed ni {account_read catalog_admin} && ![string is true -strict $allowed]} {
+            throw {TTREK DATA 403} "Sign in to read billing."
         }
-        return [{*}$backend group_status [lindex $args 0]]
+        switch -- $operation {
+            reload_form {
+                if {[llength $args]} {throw {TTREK DATA 422} "Expected reload_form without arguments."}
+                return [reload_form $prefix [{*}$backend billing_summary] [{*}$backend catalog]]
+            }
+            catalog - saved_cards {if {[llength $args]} {throw {TTREK DATA 422} "Unexpected billing arguments."}}
+            billing_summary {
+                if {[llength $args] > 1 || ([llength $args] && [lindex $args 0] ni {full history_only})} {
+                    throw {TTREK DATA 422} "Expected full or history_only."
+                }
+            }
+            checkout_details {
+                if {[llength $args] != 1 || ![regexp {^checkout_[A-Za-z0-9]{27}$} [lindex $args 0]]} {throw {TTREK DATA 422} "Invalid checkout ID."}
+            }
+            group_status {
+                if {[llength $args] != 1 || ![regexp {^[A-Za-z0-9_-]{1,128}$} [lindex $args 0]]} {throw {TTREK DATA 422} "Expected a subscription group."}
+            }
+        }
+        tailcall {*}$backend $operation {*}$args
     }
     if {$allowed ne "catalog_admin" && ![string is true -strict $allowed]} {return -code error -errorcode {TTREK DATA 403} "Payments require a signed-in same-origin POST on the current preview."}
     switch -- $operation {
-        order_checkout {
-            lassign $args amount currency
-            if {[llength $args] != 2 || ![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
-                return -code error -errorcode {TTREK DATA 422} "Expected a positive minor-unit amount and a lowercase currency."
+        offer_checkout - setup_checkout - order_checkout {
+            switch -- $operation {
+                offer_checkout {
+                    if {[llength $args] != 1 || ![regexp {^[A-Za-z0-9_-]{1,128}$} [lindex $args 0]]} {
+                        throw {TTREK DATA 422} "Expected a catalog offer key."
+                    }
+                }
+                setup_checkout {
+                    if {[llength $args]} {throw {TTREK DATA 422} "Expected setup_checkout without arguments."}
+                }
+                order_checkout {
+                    lassign $args amount currency
+                    if {[llength $args] != 2 || ![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
+                        throw {TTREK DATA 422} "Expected a positive minor-unit amount and a lowercase currency."
+                    }
+                }
             }
-            set order [{*}$backend order_checkout $amount $currency]
+            set order [{*}$backend $operation {*}$args]
             set id [dict get $order id]
             return [dict create id $id checkout_url $prefix/orders/$id]
         }
@@ -78,4 +136,4 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
 }
 
-package provide ttrek-web-payments::handler 1.3
+package provide ttrek-web-payments::handler 1.4

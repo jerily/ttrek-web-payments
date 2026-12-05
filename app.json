@@ -17,6 +17,11 @@
     "docs": "README.md"
   },
   "inputs": {
+    "settings.auto_reload_enabled": {
+      "type": "boolean",
+      "default": false,
+      "summary": "Allow buyers to enroll a credit pack and saved card for automatic reloads."
+    },
     "settings.stripe_document_link_mode": {
       "type": "string",
       "default": "hosted_invoice",

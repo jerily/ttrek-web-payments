@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.26
+package require -exact ttrek-web-payments::manifest 0.1.27
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -63,15 +63,16 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-package require ttrek-web-payments::handler 1.3
+package require ttrek-web-payments::handler 1.4
 
 oo::class create ::ttrek::web::payments::Service {
-    variable templates db tableSchema tenant users config stripe webhookSecret fileOffers checkoutFields operations live prefix aead mac ownedKeys
+    variable templates db tableSchema tenant users config stripe webhookSecret webhookHandler fileOffers checkoutFields operations live prefix aead mac ownedKeys
 
     # Bind one tenant's borrowed database, immutable settings and private Stripe client.
     constructor {args} {
         set operations [::ttrek::web::core::read_operations [file join $::ttrek::web::payments::root schemas operations.json] {}]
-        set options [::ttrek::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {}} {*}$args]
+        set options [::ttrek::web::core::options {-table_schema {} -store {} -user {} -prefix {} -config {} -secret_config {} -webhook_handler {payments record_event}} {*}$args]
+        set webhookHandler [dict get $options -webhook_handler]
         set store [dict get $options -store]
         set db [dict get $store -connection]
         set tableSchema [dict get $options -table_schema]
@@ -276,4 +277,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.26
+package provide ttrek-web-payments 0.1.27

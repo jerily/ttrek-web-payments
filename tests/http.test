@@ -1,5 +1,5 @@
 # Mount the real ttrek-web-user and billing packages with a signed-in SQLite-backed session.
-proc start_http {{settings {}}} {
+proc start_http {{settings {}} args} {
     global keys service stripe router httpDb handles cookie csrf uid auth
     set ::env(ENV) LOCAL
     set httpDb [::ttrek::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
@@ -12,7 +12,7 @@ proc start_http {{settings {}}} {
     set router [::tpathexp::router]
     set auth [::ttrek::web::user::mount $router -store $store -config {origin http://localhost:8080}]
     set service [::ttrek::web::payments::mount $router -store $store -user $auth -secret_config [dict remove $keys aead_keyset mac_keyset] \
-        -config [dict merge [dict create stripe_publishable_key pk_test_fixture catalog_file [file join $::root examples catalog.json]] $settings]]
+        -config [dict merge [dict create stripe_publishable_key pk_test_fixture catalog_file [file join $::root examples catalog.json]] $settings] {*}$args]
     set stripe [TestStripe new]
     use_fixture $service $stripe
     set uid [::ttrek::web::payments::new_id user]
@@ -318,18 +318,6 @@ test http-form-validation {browser actions enforce their operation schemas after
     set statuses
 } -cleanup stop_http -result {400 400 400 400 400 400 303 404}
 
-test http-reload-consent {the signed-in customer can submit the complete opt-in form} -setup {
-    start_http {auto_reload_enabled true}
-} -body {
-    set setup [$service checkout $uid]
-    set step [$service submit $uid [dict get $setup id]]
-    set intent [$stripe get setup_intents [string range [dict get $step client_secret] 7 end]]
-    $stripe card [dict get $intent customer] pm_fixture
-    set terms [::ttrek::web::payments::quote [dict get [$service catalog] credits-100]]
-    set pack credits-100~[::ttrek::web::payments::quote_tag $terms]
-    dict get [browse POST /billing/auto-reload [list csrf $csrf consent yes minimum 10 pack $pack method pm_fixture]] statusCode
-} -cleanup stop_http -result 303
-
 # Deliver a signed Stripe card snapshot through the real webhook handler.
 proc deliver_card {owner method {allow always}} {
     set setup [dict get [$::service checkout $owner] id]
@@ -342,6 +330,52 @@ proc deliver_card {owner method {allow always}} {
     $::service webhook {*}[signed_delivery $data evt_$method payment_method.attached]
     return $customer
 }
+
+test http-reload-consent {the safe form supplies the exact inputs accepted by the native consent route} -setup {
+    start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {auto_reload_enabled {BOOL true}}}]
+    deliver_card $uid pm_fixture
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]]
+} -body {
+    set before [$stripe call_count]
+    set form [{*}$read reload_form]
+    set pack [dict get [lindex [dict get $form packs] 0] reload_pack]
+    set method [dict get [lindex [dict get $form cards] 0] id]
+    set quiet [expr {[$stripe call_count] == $before}]
+    set action [dict get $form action]
+    set fields [list csrf $csrf consent yes minimum 10 pack $pack method $method]
+    set stale [browse POST $action [dict replace $fields pack credits-100~[string repeat 0 64]]]
+    set ok [browse POST $action $fields]
+    set enabled [dict get [{*}$read reload_form] enabled]
+    set disable [browse POST $action [list csrf $csrf enabled 0]]
+    list $quiet [dict get $form automatic] $method [dict get $stale statusCode] [dict get $ok statusCode] \
+        $enabled [dict get $disable statusCode] [dict get [{*}$read reload_form] enabled]
+} -cleanup stop_http -result {1 true pm_fixture 409 303 1 303 0}
+
+test safe-catalog-and-setup {reserve and reopen every type through the safe command with zero Stripe calls} -setup {
+    start_http
+    # Bind the buyer exactly as a signed-in host does.
+    proc reserve_for_buyer {service uid operation args} {$service $operation $uid {*}$args}
+    set write [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} true [list reserve_for_buyer $service $uid]]
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]]
+    set before [$stripe call_count]
+} -body {
+    set result {}
+    foreach operation {{offer_checkout credits-100} {offer_checkout monthly} setup_checkout} {
+        set quote [{*}$write {*}$operation]
+        set flow [{*}$read checkout_details [dict get $quote id]]
+        if {[dict get $flow publishable_key] ne "pk_test_fixture"} {error "Missing publishable key"}
+        set page [browse GET [dict get $quote checkout_url]]
+        lappend result [dict get $flow mode] [dict get $flow title] [dict get $page statusCode]
+    }
+    foreach {command expected} [list [list {*}$read setup_checkout] 403 [list {*}$write setup_checkout extra] 422 \
+            [list {*}$write offer_checkout missing] 404 [list {*}$write offer_checkout {}] 422 [list {*}$read reload_form extra] 422] {
+        catch {{*}$command} reason opts
+        if {[lindex [dict get $opts -errorcode] end] != $expected} {error $reason}
+    }
+    lappend result [dict get $flow terms usage] [expr {[$stripe call_count] == $before}]
+} -cleanup {rename reserve_for_buyer {}; stop_http} -result {payment {100 credits} 200 subscription {Monthly membership} 200 setup {Save a payment method} 200 off_session 1}
 
 foreach {usage expected} {off_session off_session on_session {}} {
     test checkout-save-$usage {one-time checkout advertises the same reuse policy it sends to Stripe} -setup [list start_http [dict create stripe_usage $usage]] -body {
@@ -476,3 +510,73 @@ foreach layout {hidden separate} {
         return ok
     } -cleanup stop_http -result ok
 }
+
+test webhook-scope {only a verified webhook can project its bound event, including on retry} -setup {
+    start_http {} -webhook_handler {
+        if {[dict get $event id] eq "evt_skip"} {return}
+        if {[dict get $event id] eq "evt_fail"} {payments record_event; error "listener failed"}
+        set event {id forged type charge.refunded}
+        foreach command {{payments billing_summary} {payments refresh} {payments order_checkout 1 usd}} {
+            catch $command message opts
+            if {[dict get $opts -errorcode] ne {TTREK DATA 403}} {error "unexpected webhook permission"}
+        }
+        catch {payments record_event $event} message opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 422}} {error "accepted event argument"}
+        payments record_event
+        payments record_event
+    }
+    $stripe existing cus_scope
+    $service link_customer $uid cus_scope
+    set card {id {S pm_scope} object {S payment_method} customer {S cus_scope} type {S card} allow_redisplay {S always}
+        card {M {brand {S visa} last4 {S 1234} exp_month {N 11} exp_year {N 2034}}}}
+    set now [clock seconds]
+    set child [interp create -safe]
+} -body {
+    set before [$stripe call_count]
+    foreach access {false account_read true catalog_admin {access true checkout_actions {checkout_submit checkout_recover}}} {
+        interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} $access {error unexpected}
+        catch {$child eval {payments record_event}} msg opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 403}} {error "record_event available to $access"}
+    }
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read {error unexpected}
+    foreach {command expected} {
+        {payments history charges} 403 {payments refresh} 403 {payments billing_summary another} 422
+        {payments saved_cards another} 422 {payments group_status monthly true} 422
+    } {
+        catch {$child eval $command} message opts
+        if {[dict get $opts -errorcode] ne [list TTREK DATA $expected]} {error "unexpected access for $command"}
+    }
+    foreach id {evt_skip evt_fail} {
+        if {![catch {$service webhook {*}[signed_delivery $card $id payment_method.attached]}]} {error "acknowledged incomplete listener"}
+    }
+    set delivery [signed_delivery $card evt_attached payment_method.attached $now]
+    lassign $delivery bytes signature
+    set headers [dict create stripe-signature $signature]
+    set req [dict create method POST path /billing/webhook headers $headers rawBody $bytes]
+    set bad [$router dispatch [dict replace $req rawBody "$bytes "] {}]
+    lassign [signed_delivery $card evt_live payment_method.attached $now 1] liveBytes liveSignature
+    set wrongMode [$router dispatch [dict replace $req rawBody $liveBytes headers [list stripe-signature $liveSignature]] {}]
+    if {[dict get $bad statusCode] != 400 || [dict get $wrongMode statusCode] != 400 || [$service saved_cards $uid] ne {}} {
+        error "unverified or failed event changed billing"
+    }
+    foreach attempt {initial retry} {
+        if {[dict get [$router dispatch $req {}] statusCode] != 200} {error "delivery failed"}
+    }
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]
+    set cards [$child eval {payments saved_cards}]
+    set saved [lindex $cards 0]
+    set summary [$child eval {payments billing_summary history_only}]
+    set order [dict get [$service order_checkout $uid 1200 eur] id]
+    set other [dict get [$service order_checkout another 400 usd] id]
+    catch {$child eval [list payments checkout_details $other]} msg foreign
+    set terms [dict get [$child eval [list payments checkout_details $order]] terms]
+    set html [dict get [browse GET /billing] body]
+    set result [list [llength $cards] [dict get $saved last4] [regexp {^bill_} [dict get $saved id]] \
+        [dict get [lindex [dict get $summary sections payment_methods rows] 0] brand] [string match {*1234*} $html] \
+        [dict exists [$child eval {payments catalog}] credits-100] [dict get $terms amount] [dict get $foreign -errorcode]]
+    $service webhook {*}[signed_delivery {id {S pm_scope} object {S payment_method} customer {N null}} evt_detached payment_method.detached $now]
+    $service webhook {*}[signed_delivery $card evt_stale payment_method.updated [expr {$now-1}]]
+    lappend result [$child eval {payments saved_cards}] [expr {[$stripe call_count] == $before}] \
+        [llength [::tpersist::_raw $httpDb {SELECT id FROM wp_events}]]
+} -cleanup {interp delete $child; stop_http} -result {1 1234 1 visa 1 1 1200 {WEB PAYMENTS 404} {} 1 3}

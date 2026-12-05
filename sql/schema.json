@@ -230,6 +230,7 @@
           "length": 255,
           "not_null": true
         },
+        "checkout_title": {"type":"text"},
         "invoice_description": {"type":"text"},
         "invoice_id": {"type":"varchar","length":255},
         "invoice_started_at": {"type":"bigint","not_null":true,"default":0},
@@ -430,6 +431,7 @@
           "type": "bigint",
           "not_null": true
         },
+        "removed": {"type":"integer","not_null":true,"default":0},
         "is_transaction": {"type":"integer","not_null":true,"default":0},
         "seen_at": {
           "type": "bigint",

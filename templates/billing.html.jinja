@@ -21,7 +21,7 @@
     {% if offers %}
     <ul class="billing-offers">
       {% for offer in offers %}<li>
-        <a href="{{ prefix }}/checkout/{{ offer.key }}">{{ offer.name }}</a>
+        <a href="{{ offer.checkout_url }}">{{ offer.name }}</a>
         <span>{{ offer.price }}{% if offer.credits != "0" %} {{ widget("payments_ui:credits_credits") | replace("%credits%", offer.credits | e) }}{% endif %}</span>
       </li>{% endfor %}
     </ul>
@@ -36,13 +36,13 @@
     <details class="billing-reload"{% if enabled %} open{% endif %}>
       <summary>{{ widget("payments_ui:automatic_reload") }}</summary>
       {% if enabled %}<p>{{ agreement }}</p>
-      <form method="post" action="{{ prefix }}/auto-reload"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <form method="post" action="{{ reload_action }}"><input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="enabled" value="0"><button>{{ widget("payments_ui:turn_off_reloads") }}</button></form>{% endif %}
       {% if automatic and packs and cards %}
-      <form class="billing-preferences" method="post" action="{{ prefix }}/auto-reload">
+      <form class="billing-preferences" method="post" action="{{ reload_action }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>{{ widget("payments_ui:reload_when_credits_fall_below") }}<input type="number" name="minimum" min="1" max="999999999" step="1" required></label>
-        <label>{{ widget("payments_ui:credit_pack") }}<select name="pack">{% for pack in packs %}<option value="{{ pack.key }}~{{ pack.tag }}">{{ widget("payments_ui:name_credits_credits_price") | replace("%name%", pack.name | e) | replace("%credits%", pack.credits | e) | replace("%price%", pack.price | e) }}</option>{% endfor %}</select></label>
+        <label>{{ widget("payments_ui:credit_pack") }}<select name="pack">{% for pack in packs %}<option value="{{ pack.reload_pack }}">{{ widget("payments_ui:name_credits_credits_price") | replace("%name%", pack.name | e) | replace("%credits%", pack.credits | e) | replace("%price%", pack.price | e) }}</option>{% endfor %}</select></label>
         <label>{{ widget("payments_ui:saved_card") }}<select name="method">{% for card in cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select></label>
         <label class="billing-consent"><input name="consent" type="checkbox" value="yes" required>{{ widget("payments_ui:i_authorize_charging_this_card_for_the_selected_pack") }}</label>
         <button>{{ widget("payments_ui:save_reload_settings") }}</button>
