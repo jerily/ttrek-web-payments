@@ -102,11 +102,11 @@ Set `--billing-muted` for secondary text or let it follow the surface and text c
 
 ## Billing references
 
-Billing displays a nine-digit account support number, formatted as `#123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
+Billing stores the reference issued by the core allocator for `payments_billing_account` in `wp_accounts.support_id`. The billing page displays it as `ACCT-123-456-789`. Subscription rows show the price nickname or product name and cadence. Payments and charges display the method used, including card brand and last four digits when available. The encrypted history cache retains these details for offline display.
 
 On live history, **View invoice** opens the hosted invoice page. **View receipt** opens the charge receipt, including the latest charge on a payment. Stripe controls which documents are available for download. Cached history keeps the amounts and dates and omits the private document URLs.
 
-Trusted support tooling can call `$service support_lookup #123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account. An unknown reference returns an empty dictionary.
+Trusted support tooling can call `$service support_lookup ACCT-123-456-789` to resolve the number in the service’s tenant and Stripe mode. The result identifies the local billing account. An unknown reference returns an empty dictionary.
 
 ## One-time payments for a host order
 

@@ -6,11 +6,12 @@ package require ksuid 1.0.5
 package require ttrek-web-i18n 0.1.6
 package require tpersist 0.1.12
 package require ttrek-web-components 0.1.0
-package require ttrek-web-core 0.2.15
+package require ttrek-web-core 0.2.18
+package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.21
+package require -exact ttrek-web-payments::manifest 0.1.22
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -31,6 +32,7 @@ proc ::ttrek::web::payments::fail {status message} {
 # Create the billing tables on a host-owned tpersist connection during deployment.
 proc ::ttrek::web::payments::initdb {connection} {
     variable root
+    ::ttrek::web::support_ids::initdb $connection
     ::tpersist::db_apply_schema $connection [file join $root sql schema.json] -additive true
 }
 
@@ -263,4 +265,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.21
+package provide ttrek-web-payments 0.1.22

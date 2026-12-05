@@ -118,7 +118,7 @@ oo::define ::ttrek::web::payments::Service {
             set query [::ttrek::web::core::form [dict create headers {content-type application/x-www-form-urlencoded} \
                 body [dict get $request queryString]] 4096]
         }
-        set accountLabel [my SupportLabel [dict get $account id]]
+        set accountLabel [dict get $account support_id]
         set groups {}
         set switches {}
         set scheduled {}

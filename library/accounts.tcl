@@ -7,9 +7,9 @@ oo::define ::ttrek::web::payments::Service {
         if {$row ne {}} {return [my OpenAccount $row]}
         dict set params id [::ttrek::web::payments::new_id pacct]
         ::tpersist::db_transaction $db {
-            my Insert wp_accounts {id :id uid :uid} $params {tenant uid}
+            dict set params support_id [::ttrek::web::support_ids::allocate $db ttrek-web-payments $tableSchema payments_billing_account -prefix ACCT]
+            my Insert wp_accounts {id :id uid :uid support_id :support_id} $params {tenant uid}
             set row [lindex [my Select wp_accounts * {uid=:uid} [dict create uid $uid]] 0]
-            my SupportLabel [dict get $row id]
         }
         return [my OpenAccount $row]
     }

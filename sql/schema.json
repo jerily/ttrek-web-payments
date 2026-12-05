@@ -2,15 +2,6 @@
   "version": 1,
   "tables": [
     {
-      "name": "wp_support_ids",
-      "columns": {
-        "id": {"type":"integer","primary_key":true,"auto_increment":true},
-        "tenant": {"type":"varchar","length":255,"not_null":true},
-        "subject": {"type":"varchar","length":255,"not_null":true}
-      },
-      "indexes": [{"name":"wp_support_subject","columns":["tenant","subject"],"unique":true}]
-    },
-    {
       "name": "wp_subscription_groups",
       "columns": {
         "id": {"type":"varchar","length":255,"primary_key":true},
@@ -42,6 +33,7 @@
     {
       "name": "wp_accounts",
       "columns": {
+        "support_id": {"type":"varchar","length":16,"not_null":true,"unique":true},
         "id": {
           "type": "varchar",
           "length": 255,

@@ -132,7 +132,7 @@ test subscription-event-retry {a signed subscription event binds an interrupted 
     set row [lindex [dict get [$service history $uid subscriptions] rows] 0]
     $service webhook {*}$event
     list [dict get [stored orders $order] remote] [dict get $row id] [dict exists $row support] \
-        [llength [fixture_rows wp_support_ids id]] [dict get [$service submit $uid $order] mode] [$stripe count subscriptions create]
+        [llength [fixture_rows wp_accounts support_id]] [dict get [$service submit $uid $order] mode] [$stripe count subscriptions create]
 } -cleanup stop -match glob -result {sub_test* sub_test* 0 1 payment 1}
 
 test billing-support-history {live and offline views agree on the method actually used and show only the billing account number} -setup {
@@ -148,16 +148,35 @@ test billing-support-history {live and offline views agree on the method actuall
     $stripe put subscriptions [dict create id sub_history customer cus_history status active items [dict create data [list [dict create price $price]]]]
 } -body {
     set live [dict get [browse GET /billing] body]
-    set numbers [regexp -all -inline {#[1-9][0-9]{2}-[0-9]{3}-[0-9]{3}} $live]
+    set numbers [regexp -all -inline {ACCT-[1-9][0-9]{2}-[0-9]{3}-[0-9]{3}} $live]
     set mapping [lmap num $numbers {dict get [$service support_lookup $num] resource}]
     $stripe behavior offline
     set cached [dict get [browse GET /billing] body]
-    set mappings [::tpersist::db_execute $httpDb [::tpersist::db_select wp_support_ids -expr id]]
+    set mappings [::tpersist::db_execute $httpDb [::tpersist::db_select wp_accounts -columns support_id]]
     list [lsort -unique $mapping] [llength $numbers] [llength [dict get $mappings rows]] \
-        [expr {$numbers eq [regexp -all -inline {#[0-9]{3}-[0-9]{3}-[0-9]{3}} $cached]}] \
+        [expr {$numbers eq [regexp -all -inline {ACCT-[0-9]{3}-[0-9]{3}-[0-9]{3}} $cached]}] \
         [regexp -all {Visa •••• 1234} $cached] [string match {*Field service · USD 29.00/month*} $cached] \
         [string match {*Showing saved records*} $cached]
 } -cleanup stop_http -result {account 1 1 1 2 1 1}
+
+test account-support-scope {repeat reads preserve the reference and another tenant cannot resolve it} -setup {
+    start
+    set other [::ttrek::web::payments::prepare_mount -store [list -connection $db -tenant other] \
+        -config $mountConfig -secret_config $keys]
+} -body {
+    $service balance $uid
+    $service balance $uid
+    $other balance $uid
+    lassign [fixture_rows wp_accounts {id,support_id}] first second
+    set result {}
+    foreach row [list $first $second] {
+        set reference [dict get $row support_id]
+        set resolved [list [$service support_lookup $reference] [$other support_lookup $reference]]
+        lappend result [expr {[dict create resource account account [dict get $row id]] in $resolved && {} in $resolved}]
+    }
+    lappend result [expr {[dict get $first support_id] ne [dict get $second support_id]}] \
+        [$service support_lookup #100-000-000] [$service support_lookup 100000000]
+} -cleanup {$other destroy; stop} -result {1 1 1 {} {}}
 
 proc active_membership {offer} {
     global service uid stripe

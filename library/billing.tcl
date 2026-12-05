@@ -131,29 +131,11 @@ proc ::ttrek::web::payments::summary {resource item} {
 }
 
 oo::define ::ttrek::web::payments::Service {
-    # The unique subject and generated primary key allocate once across concurrent reads and events.
-    method SupportLabel {subject} {
-        set params [dict create subject $subject]
-        set row [lindex [my Select wp_support_ids id {subject=:subject} $params] 0]
-        if {$row eq {}} {
-            my Insert wp_support_ids {subject :subject} $params {tenant subject}
-            set row [lindex [my Select wp_support_ids id {subject=:subject} $params] 0]
-        }
-        set number [expr {99999999 + [dict get $row id]}]
-        if {$number > 999999999} {error "Billing support number range exhausted"}
-        return [format {#%s-%s-%s} [string range $number 0 2] [string range $number 3 5] [string range $number 6 8]]
-    }
-
-    # Trusted support tooling can resolve a displayed number inside this tenant and Stripe mode.
-    method support_lookup {label} {
-        if {![regexp {^#?([1-9][0-9]{2})-?([0-9]{3})-?([0-9]{3})$} $label -> first middle last]} {return {}}
-        set number "$first$middle$last"
-        set id [expr {$number - 99999999}]
-        set mapping [lindex [my Select wp_support_ids subject {id=:id} [dict create id $id]] 0]
-        if {$mapping eq {}} {return {}}
-        set subject [dict get $mapping subject]
-        if {![string match pacct_* $subject]} {return {}}
-        return [dict create resource account account $subject]
+    # Resolve the reference only in this tenant and Stripe mode.
+    method support_lookup {reference} {
+        set row [lindex [my Select wp_accounts id {support_id=:ref} [dict create ref $reference]] 0]
+        if {$row eq {}} {return {}}
+        return [dict create resource account account [dict get $row id]]
     }
 
     # Fetch product names for prices without nicknames. List expansions have a depth limit.
@@ -257,8 +239,7 @@ oo::define ::ttrek::web::payments::Service {
         set rows {}
         foreach r [my Select wp_billing {summary,external_id} {account=:account AND resource=:resource} \
             $params {created_at DESC,id DESC} 10] {
-            set summary [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
-            lappend rows [dict remove $summary support]
+            lappend rows [my Unseal [list billing $owner $resource [dict get $r external_id]] [dict get $r summary]]
         }
         return [dict create rows $rows next "" cached 1]
     }
