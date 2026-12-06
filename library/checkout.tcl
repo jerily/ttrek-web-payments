@@ -341,7 +341,7 @@ oo::define ::ttrek::web::payments::Service {
         }
         if {[dict get $intent status] eq "succeeded"} {
             ::tpersist::db_transaction $db {
-                my Credit $row $intent
+                my Credit $row $intent $uid
                 if {[dict exists $terms setup_future_usage]} {my SyncIntentCard $client $account [dict get $account customer] $intent true}
             }
             return [my SettledStatus $client $account $row]

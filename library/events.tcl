@@ -1,6 +1,6 @@
 oo::define ::ttrek::web::payments::Service {
     # Credit a settled purchase once, using the amount and credit count reserved before submission.
-    method Credit {order pi} {
+    method Credit {order pi uid} {
         set terms [dict get $order quote]
         if {[dict get $pi status] ne "succeeded" || [dict get $pi amount_received] != [dict get $terms amount] ||
             [dict get $pi currency] ne [dict get $terms currency]} {
@@ -22,7 +22,11 @@ oo::define ::ttrek::web::payments::Service {
                 }
             }
         }
-        my Update wp_orders {status 'paid' claim '' lease_until 0} {id=:job} [dict filter $params key job]
+        set changed [my Update wp_orders {status 'paid' claim '' lease_until 0} {id=:job AND status<>'paid'} \
+            [dict filter $params key job] id job]
+        if {$changed ne {} && $paymentSettled ne {} && [dict get $order kind] eq "payment" && [dict get $order offer] eq {}} {
+            {*}$paymentSettled $uid [dict get $order id]
+        }
         my Update wp_accounts {reload_id '' notice ''} {id=:account AND reload_id=:job} \
             [dict filter $params key account job]
     }
@@ -211,7 +215,7 @@ oo::define ::ttrek::web::payments::Service {
             if {$name eq "payment_intent" && $kind in {reload payment}} {
                 my BindRemote [dict get $order id] [dict get $object id]
                 if {$type eq "payment_intent.succeeded"} {
-                    my Credit $order $object
+                    my Credit $order $object [dict get $account uid]
                 } elseif {$kind eq "reload" && $type in {payment_intent.payment_failed payment_intent.requires_action payment_intent.canceled}
                     && [dict get $order status] ne "paid"} {
                     my ReloadResponse $order $object

@@ -141,6 +141,8 @@ Run `::ttrek::web::payments::initdb $db` on an existing billing store to add the
 
 The mount verifies the signature and Stripe mode and resolves the local account before running its listener in a fresh `webhook`-scoped safe interpreter. The default listener calls `payments record_event`. A host can supply Tcl listener code through the trusted `-webhook_handler` option on `mount` or `prepare_mount`. The interpreter exposes the event’s `id`, `type`, `created` and `livemode` in the `event` dictionary. Call `payments record_event` with no arguments to persist the bound delivery. The host acknowledges a handled event once its receipt and local changes commit. A listener error rolls them back so Stripe can retry.
 
+For an application-created order checkout, a standalone app subscribes by declaring `"paymentSettled": "::app::payment_settled"` in `app.json`. Its handler takes `{request params user}` and receives the local buyer in `user id`, the checkout in `params checkout_id`, and `succeeded` in `params status`. The app can update its order and shipments through `persist` in the settlement transaction. A handler failure rolls back the payment and app writes together. Repeated successful deliveries do not notify the app again.
+
 Only webhook code has this write permission. The command takes its account and event from the verified delivery and uses local storage. The native listener owns the existing Stripe lookups and any invoice issuance.
 
 The four browser POST routes verify the session CSRF token and validate submitted fields with `topenapi` before running a payment action. Their request contracts are in [schemas/operations.json](schemas/operations.json).
