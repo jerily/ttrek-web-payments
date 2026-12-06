@@ -35,7 +35,7 @@
     "settings.billing_history_layout": {
       "type": "string",
       "default": "hidden",
-      "summary": "Use separate to show Payments, Charges, and Refunds, or hidden to omit them."
+      "summary": "Use separate to show Payments, Charges, and Refunds, hidden to omit them, or invoices_only for an invoice-only Billing page."
     },
     "settings.subscription_switch_mode": {
       "type": "string",

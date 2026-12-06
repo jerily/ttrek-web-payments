@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.29
+package require -exact ttrek-web-payments::manifest 0.1.30
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -111,8 +111,8 @@ oo::class create ::ttrek::web::payments::Service {
         if {![dict exists $settings billing_history_layout] && [dict get $config stripe_document_link_mode] ne "hosted_invoice"} {
             dict set config billing_history_layout separate
         }
-        if {[dict get $config billing_history_layout] ni {hidden separate}} {
-            error "billing_history_layout must be hidden or separate"
+        if {[dict get $config billing_history_layout] ni {hidden separate invoices_only}} {
+            error "billing_history_layout must be hidden, separate or invoices_only"
         }
         if {![regexp {^[a-z]{3}$} [dict get $config setup_currency]]} {error "invalid setup_currency"}
         set methods [dict get $config allowed_payment_methods]
@@ -277,4 +277,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.29
+package provide ttrek-web-payments 0.1.30

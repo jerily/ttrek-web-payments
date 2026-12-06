@@ -31,7 +31,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 | `stripe_usage` | With the default `off_session`, new one-time checkouts save the card for future use. With `on_session`, one-time checkout does not request saving. Explicit save-card checkouts use the configured value as their SetupIntent usage. |
 | `stripe_document_link_mode` | `hosted_invoice` (default) links to the Stripe invoice page and issues invoices for new one-time purchases and reloads. `receipt` links payments and charges to their Stripe receipts and invoices to their hosted pages. `off` hides the links. |
 | `billing_show_plans` | Defaults to true. Set to false to hide recurring offers on Billing. One-time offers and existing subscription controls remain available. |
-| `billing_history_layout` | `separate` shows Payments, Charges, and Refunds when they have records. `hidden` skips all three sections and their history requests. Defaults to `hidden` with `hosted_invoice` and `separate` with `receipt` or `off`. |
+| `billing_history_layout` | `separate` shows Payments, Charges, and Refunds when they have records. `invoices_only` displays and refreshes only invoices on Billing. `hidden` skips all three sections and their history requests. Defaults to `hidden` with `hosted_invoice` and `separate` with `receipt` or `off`. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
 ### Page templates

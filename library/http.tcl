@@ -247,7 +247,7 @@ oo::define ::ttrek::web::payments::Service {
             set csrf [::ttrek::web::user::csrf $users issue $request $context {}]
             switch -- $action {
                 billing_history {return [my BillingPage $uid $csrf $request $context true]}
-                billing - billing_slash {return [my BillingPage $uid $csrf $request $context]}
+                billing - billing_slash {return [my BillingPage $uid $csrf $request $context [expr {[dict get $config billing_history_layout] eq "invoices_only"}]]}
                 checkout {return [my CheckoutPage $uid $csrf [my offer_checkout $uid [dict get $path offer]] $request $context]}
                 order {
                     set id [dict get $path id]
@@ -265,7 +265,7 @@ oo::define ::ttrek::web::payments::Service {
         ::ttrek::web::user::validate_form $request $form [dict get $operations $operation]
         switch -- $action {
             refresh - refresh_history {
-                set historyOnly [expr {$action eq "refresh_history"}]
+                set historyOnly [expr {$action eq "refresh_history" || [dict get $config billing_history_layout] eq "invoices_only"}]
                 set pages [my RefreshBilling $uid $request $historyOnly]
                 return [my BillingPage $uid [dict get $form csrf] $request $context $historyOnly $pages]
             }

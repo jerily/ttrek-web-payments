@@ -313,6 +313,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     method BillingResources {} {
+        if {[dict get $config billing_history_layout] eq "invoices_only"} {return {invoices}}
         set resources {subscriptions invoices}
         if {[dict get $config billing_history_layout] eq "separate"} {lappend resources payment_intents charges}
         return [linsert $resources end payment_methods]
