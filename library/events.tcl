@@ -51,6 +51,7 @@ oo::define ::ttrek::web::payments::Service {
 
     # Authenticate Stripe's original bytes and atomically record the receipt and its effects.
     method webhook {bytes signature} {
+        set receivedAt [clock seconds]
         if {$webhookSecret eq {}} {::ttrek::web::payments::fail 503 "Webhook signing secret is required."}
         set event [::stripe::construct_event $bytes $signature $webhookSecret]
         if {[dict getdef $event id {}] eq {} || [dict getdef $event type {}] eq {} || ![dict exists $event data object] ||
@@ -59,6 +60,10 @@ oo::define ::ttrek::web::payments::Service {
             ::ttrek::web::payments::fail 400 "Invalid Stripe event envelope."
         }
         if {[dict get $event livemode] != $live} {::ttrek::web::payments::fail 400 "Wrong Stripe mode."}
+        set receipt [dict create event_id [dict get $event id] event_type [dict get $event type] \
+            received_at [clock format $receivedAt -gmt 1 -format {%Y-%m-%dT%H:%M:%SZ}]]
+        # A closed log channel must not interrupt payment processing.
+        catch {puts stderr "ttrek-web-payments webhook: [::tjson::typed_to_json [::ttrek::web::payments::strings $receipt]]"}
         # Execute the listener with the existing webhook grant. Its arguments and client stay in the host.
         set child [interp create -safe]
         set recorded 0
