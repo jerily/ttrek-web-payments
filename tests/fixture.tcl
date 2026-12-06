@@ -103,6 +103,12 @@ oo::class create TestStripe {
             set limit [dict get $params limit]
             return [dict create has_more [expr {[llength $data] > $limit}] data [lrange $data 0 $limit-1]]
         }
+        if {$resource eq "payment_methods" && $action eq "update"} {
+            foreach key {exp_month exp_year} {
+                dict set objects $resource $id card $key [dict get $params [format {card[%s]} $key]]
+            }
+            return [dict get $objects $resource $id]
+        }
         if {$action eq "retrieve_payment_method"} {
             return [dict get $objects payment_methods [lindex $ids 1]]
         }

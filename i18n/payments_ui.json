@@ -2,6 +2,10 @@
   "entries": [
     {"key":"billing_address","translations":{"en":"Billing address"}},
     {"key":"enter_billing_address","translations":{"en":"Enter billing details"}},
+    {"key": "edit_expiration", "translations": {"en": "Edit expiration"}},
+    {"key": "expiration_month", "translations": {"en": "Expiration month"}},
+    {"key": "expiration_year", "translations": {"en": "Expiration year"}},
+    {"key": "save_expiration", "translations": {"en": "Save expiration"}},
     {"key": "apartment_or_suite", "translations": {"en": "Apartment or suite"}},
     {"key": "automatic_reload", "translations": {"en": "Automatic reload"}},
     {"key": "automatic_reload_requires_a_saved_card_and_an_available", "translations": {"en": "Automatic reload requires a saved card and an available credit pack."}},

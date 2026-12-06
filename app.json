@@ -27,6 +27,11 @@
       "default": "hosted_invoice",
       "summary": "Use hosted_invoice for Stripe invoice pages, receipt for charge receipts, or off to hide document links."
     },
+    "settings.billing_show_plans": {
+      "type": "boolean",
+      "default": true,
+      "summary": "Show recurring offers in the Billing page catalog."
+    },
     "settings.billing_history_layout": {
       "type": "string",
       "default": "hidden",
@@ -192,6 +197,15 @@
       "operations": {
         "POST": "schemas/operations.json#/cancel"
       }
+    },
+    {
+      "id": "update_card_expiry",
+      "summary": "Update a saved card’s expiration date.",
+      "methods": ["POST"],
+      "path": "/card-expiry",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "update_card_expiry"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "schemas/operations.json#/update_card_expiry"}
     },
     {
       "id": "preferences",

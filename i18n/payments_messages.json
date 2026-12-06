@@ -1,5 +1,6 @@
 {
   "entries": [
+    {"key": "enter_a_valid_card_expiration_month_and_year", "translations": {"en": "Enter a valid card expiration month and year."}},
     {"key": "an_earlier_charge_needs_reconciliation", "translations": {"en": "An earlier charge needs reconciliation."}},
     {"key": "an_offer_with_different_terms_already_uses_this_lookup", "translations": {"en": "An offer with different terms already uses this lookup key."}},
     {"key": "another_checkout_has_reserved_this_plan_group_open_billing", "translations": {"en": "Another checkout has reserved this plan group. Open Billing to continue."}},

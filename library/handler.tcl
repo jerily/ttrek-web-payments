@@ -1,5 +1,12 @@
 namespace eval ::ttrek::web::payments {}
 
+proc ::ttrek::web::payments::valid_card_expiry {id month year} {
+    if {![regexp {^bill_[A-Za-z0-9]{27}$} $id] || ![regexp {^(0?[1-9]|1[0-2])$} $month] ||
+        ![regexp {^[1-9][0-9]{3}$} $year]} {return 0}
+    set expiry [format "%s%02d" $year [scan $month %d]]
+    expr {$expiry >= [clock format [clock seconds] -gmt 1 -format %Y%m]}
+}
+
 proc ::ttrek::web::payments::validate_offer {key nickname amount currency interval {group {}}} {
     if {![regexp {^[A-Za-z0-9_-]{1,128}$} $key] || [string trim $nickname] eq {} ||
         [string length $nickname] > 128 || ![string is print -strict $nickname] ||
@@ -126,6 +133,12 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
             set id [dict get $order id]
             return [dict create id $id checkout_url $prefix/orders/$id]
         }
+        update_card_expiry {
+            if {[llength $args] != 3 || ![valid_card_expiry {*}$args]} {
+                throw {TTREK DATA 422} "Enter a valid card expiration month and year."
+            }
+            tailcall {*}$backend $operation {*}$args
+        }
         payment_status - close_checkout {
             if {[llength $args] != 1 || ![regexp {^checkout_[A-Za-z0-9]{27}$} [lindex $args 0]]} {
                 return -code error -errorcode {TTREK DATA 422} "Expected a checkout ID."
@@ -136,4 +149,4 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
 }
 
-package provide ttrek-web-payments::handler 1.4
+package provide ttrek-web-payments::handler 1.5

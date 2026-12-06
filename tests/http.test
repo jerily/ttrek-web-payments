@@ -55,6 +55,14 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
         [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
 } -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
 
+test billing-hide-plans {hiding recurring offers preserves one-time offers and direct plan checkout} -setup {
+    start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {billing_show_plans {BOOL false}}}]
+} -body {
+    set body [dict get [refresh_billing] body]
+    list [string match {*/checkout/monthly*} $body] [string match {*/checkout/annual*} $body] \
+        [string match {*/checkout/credits-100*} $body] [dict get [browse GET /billing/checkout/monthly] statusCode]
+} -cleanup stop_http -result {0 0 1 200}
+
 test billing-catalog-refresh {a Stripe-backed catalog and grouped checkout use stored data on every GET} -setup {
     start_http {catalog_file {}}
     $stripe existing cus_catalog
@@ -330,6 +338,28 @@ proc deliver_card {owner method {allow always}} {
     $::service webhook {*}[signed_delivery $data evt_$method payment_method.attached]
     return $customer
 }
+
+test saved-card-expiry {the buyer edits an owned card without creating a setup intent} -setup {
+    start_http
+    deliver_card $uid pm_edit
+    set card [dict get [lindex [$service saved_cards $uid] 0] id]
+    set form [list saved_card $card exp_month 08 exp_year 2099 csrf $csrf]
+    set setups [$stripe count setup_intents create]
+} -body {
+    set edit [browse GET /billing]
+    set forbidden [browse POST /billing/card-expiry [dict replace $form csrf wrong]]
+    set expired [browse POST /billing/card-expiry [dict replace $form exp_year 2000]]
+    catch {$service update_card_expiry another_user $card 8 2099} msg other
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read [list $service]]
+    catch {{*}$read update_card_expiry $card 8 2099} msg denied
+    set updated [browse POST /billing/card-expiry $form]
+    set saved [lindex [$service saved_cards $uid] 0]
+    list [string match "*value=\"$card\"*" [dict get $edit body]] [dict get $forbidden statusCode] \
+        [dict get $expired statusCode] [dict get $other -errorcode] [dict get $denied -errorcode] \
+        [dict get $updated statusCode] [dict get $saved exp_month] [dict get $saved exp_year] \
+        [string match {*Expires 08/2099*} [dict get [browse GET /billing] body]] \
+        [$stripe count payment_methods update] [expr {$setups == [$stripe count setup_intents create]}]
+} -cleanup stop_http -result {1 403 422 {WEB PAYMENTS 404} {TTREK DATA 403} 303 8 2099 1 1 1}
 
 test http-reload-consent {the safe form supplies the exact inputs accepted by the native consent route} -setup {
     start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {auto_reload_enabled {BOOL true}}}]

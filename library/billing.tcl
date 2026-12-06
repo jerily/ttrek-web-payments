@@ -239,6 +239,11 @@ oo::define ::ttrek::web::payments::Service {
         lassign [my PrepareSummary $resource $object $documents] summary document
         my StoreSummary $account $resource $object $summary $seen
         dict unset summary document
+        if {$documents && $resource eq "payment_methods"} {
+            set record [lindex [my Select wp_billing id {account=:account AND resource=:resource AND external_id=:tag AND removed=0} \
+                [dict create account [dict get $account id] resource $resource tag [my Tag $resource [dict get $object id]]]] 0]
+            dict set summary saved_card [dict getdef $record id {}]
+        }
         if {$documents} {return [dict merge $summary [dict filter $document key document_url document_label]]}
         return $summary
     }
@@ -402,6 +407,20 @@ oo::define ::ttrek::web::payments::Service {
             recover [expr {[dict getdef $pending status {}] eq "action_required"}] publishable_key [dict get $config stripe_publishable_key]]]
     }
 
+    method update_card_expiry {uid billingId month year} {
+        if {![::ttrek::web::payments::valid_card_expiry $billingId $month $year]} {
+            ::ttrek::web::payments::fail 422 "Enter a valid card expiration month and year."
+        }
+        set account [my Account $uid]
+        set method [my VerifiedCard $account $billingId]
+        set card [$stripe payment_methods update $method -params [list {card[exp_month]} [scan $month %d] {card[exp_year]} $year]]
+        if {[dict get $card id] ne $method || [dict getdef $card customer {}] ne [dict get $account customer]} {
+            error "Stripe payment method mismatch"
+        }
+        my SaveSummary $account payment_methods $card
+        return
+    }
+
     method saved_cards {uid} {
         set result {}
         dict for {id card} [my CheckoutCards [my Account $uid]] {
@@ -468,6 +487,7 @@ oo::define ::ttrek::web::payments::Service {
                 dict set row document_record [dict get $r id]
                 dict set row document_label [dict get $row document document_label]
             }
+            if {$resource eq "payment_methods"} {dict set row saved_card [dict get $r id]}
             dict unset row document
             lappend rows $row
         }

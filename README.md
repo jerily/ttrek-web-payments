@@ -30,6 +30,7 @@ Run `initdb` during deployment before starting workers. On an existing database 
 | `auto_reload_enabled` | Defaults to false. Enables customer enrollment and off-session charging. |
 | `stripe_usage` | With the default `off_session`, new one-time checkouts save the card for future use. With `on_session`, one-time checkout does not request saving. Explicit save-card checkouts use the configured value as their SetupIntent usage. |
 | `stripe_document_link_mode` | `hosted_invoice` (default) links to the Stripe invoice page and issues invoices for new one-time purchases and reloads. `receipt` links payments and charges to their Stripe receipts and invoices to their hosted pages. `off` hides the links. |
+| `billing_show_plans` | Defaults to true. Set to false to hide recurring offers on Billing. One-time offers and existing subscription controls remain available. |
 | `billing_history_layout` | `separate` shows Payments, Charges, and Refunds when they have records. `hidden` skips all three sections and their history requests. Defaults to `hidden` with `hosted_invoice` and `separate` with `receipt` or `off`. |
 | `setup_currency` | Currency for the deferred save-card form. Defaults to `usd`. |
 
@@ -128,7 +129,7 @@ Call `$service payment_status $uid $id` from an explicit status-check POST or a 
 
 ## Checkout and events
 
-Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Verifying a successful one-time payment also records its attached card when the checkout requested saving, so the next checkout can display it before a webhook arrives. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
+Signed-in buyers can pay for orders, catalog purchases, and subscriptions with a saved card or enter a new card. On Billing, **Edit expiration** updates an existing saved card in place without a SetupIntent. Custom forms can call `payments update_card_expiry $saved_card_id $month $year` on a signed-in, CSRF-verified POST. The save-card page asks permission to show the card at future checkouts. The local picker shows cards stored with `allow_redisplay=always`. Verifying a successful one-time payment also records its attached card when the checkout requested saving, so the next checkout can display it before a webhook arrives. Subscribe to `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, and `payment_method.detached` so the database reflects card changes.
 
 A storefront with its own checkout can call `$service install_history $router` on a prepared service with `-user`. This mounts the authenticated billing history and stylesheet at its configured prefix. Its Billing page reads the member's saved history. It also registers the authenticated refresh and document POST routes.
 

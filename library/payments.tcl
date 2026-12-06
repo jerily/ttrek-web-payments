@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.28
+package require -exact ttrek-web-payments::manifest 0.1.29
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -63,7 +63,7 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-package require ttrek-web-payments::handler 1.4
+package require ttrek-web-payments::handler 1.5
 
 oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret webhookHandler fileOffers checkoutFields operations live prefix aead mac ownedKeys
@@ -83,7 +83,7 @@ oo::class create ::ttrek::web::payments::Service {
         set settings [dict get $options -config]
         set config [::ttrek::web::core::options {
             prefix /billing stripe_publishable_key {} catalog_file {} cancellation_modes period_end subscription_switch_mode immediate
-            stripe_document_link_mode hosted_invoice billing_history_layout hidden auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
+            stripe_document_link_mode hosted_invoice billing_history_layout hidden billing_show_plans true auto_reload_enabled false checkout_fields minimal custom_fields {} setup_currency usd
             disable_stripe_link true stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
             master_template {} templates {} template_renderer {} validate_templates true layout_context {}
@@ -102,7 +102,7 @@ oo::class create ::ttrek::web::payments::Service {
         if {[dict get $config template_renderer] eq {}} {
             set templates [::ttrek::web::payments::prepare_templates $config]
         }
-        foreach option {auto_reload_enabled disable_stripe_link} {
+        foreach option {auto_reload_enabled billing_show_plans disable_stripe_link} {
             if {![string is boolean -strict [dict get $config $option]]} {error "invalid $option"}
         }
         if {[dict get $config stripe_document_link_mode] ni {hosted_invoice receipt off}} {
@@ -277,4 +277,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.28
+package provide ttrek-web-payments 0.1.29

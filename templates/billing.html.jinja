@@ -76,6 +76,17 @@
         </div>
         {% if row.created %}<time class="billing-date" datetime="{{ row.created }}">{{ row.created }}</time>{% endif %}
         {% if row.detail %}<span class="billing-detail">{{ row.detail }}</span>{% endif %}
+        {% if not history_only and section.resource == "payment_methods" and row.type == "card" and row.allow_redisplay == "always" and row.saved_card %}
+        <details class="billing-actions">
+          <summary>{{ widget("payments_ui:edit_expiration") }}</summary>
+          <form method="post" action="{{ prefix }}/card-expiry">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="saved_card" value="{{ row.saved_card }}">
+            <label>{{ widget("payments_ui:expiration_month") }} <input name="exp_month" type="number" min="1" max="12" value="{{ row.exp_month }}" required></label>
+            <label>{{ widget("payments_ui:expiration_year") }} <input name="exp_year" type="number" min="1000" max="9999" value="{{ row.exp_year }}" required></label>
+            <button>{{ widget("payments_ui:save_expiration") }}</button>
+          </form>
+        </details>
+        {% endif %}
         {% if row.document_url %}<a class="billing-document" href="{{ row.document_url }}" rel="noreferrer">{{ widget("payments_ui:" ~ row.document_label) }}</a>
         {% elif row.document_record %}<form class="billing-document" method="post" action="{{ prefix }}/document">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="record" value="{{ row.document_record }}">

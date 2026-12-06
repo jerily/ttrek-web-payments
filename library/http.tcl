@@ -45,7 +45,7 @@ proc ::ttrek::web::payments::redirect {prefix} {
 }
 
 # Build presentation fields using the same scoped command available to application handlers.
-proc ::ttrek::web::payments::billing_fields {payments prefix csrf context historyOnly} {
+proc ::ttrek::web::payments::billing_fields {payments prefix csrf context historyOnly showPlans} {
     set scope [expr {$historyOnly ? "history_only" : "full"}]
     set summary [{*}$payments billing_summary $scope]
     set copy [::ttrek::web::i18n::labels ttrek-web-payments payments_ui $context]
@@ -59,6 +59,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
         set catalog [{*}$payments catalog]
         set reload [::ttrek::web::payments::reload_form $prefix $summary $catalog]
         foreach offer [dict values $catalog] {
+            if {!$showPlans && [dict get $offer interval] ne {}} {continue}
             set group [dict get $offer subscription_group]
             if {$group ne {} && [dict getdef $groups $group state available] ne "available"} {continue}
             set label [::ttrek::web::payments::money [dict get $offer amount] [dict get $offer currency]]
@@ -217,7 +218,7 @@ oo::define ::ttrek::web::payments::Service {
 
     method BillingPage {uid csrf request context {historyOnly false} {pages {}}} {
         set payments [my PagePayments $uid $pages]
-        set fields [::ttrek::web::payments::billing_fields $payments $prefix $csrf $context $historyOnly]
+        set fields [::ttrek::web::payments::billing_fields $payments $prefix $csrf $context $historyOnly [dict get $config billing_show_plans]]
         my page billing $fields $uid $request $context
     }
 
@@ -279,6 +280,7 @@ oo::define ::ttrek::web::payments::Service {
                 if {$action eq "submit"} {set step [my submit $uid [dict get $form order] [dict getdef $form saved_card ""]]} else {set step [my recover $uid]}
                 return [::ttrek::web::core::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings $step]] application/json]
             }
+            update_card_expiry {my update_card_expiry $uid [dict get $form saved_card] [dict get $form exp_month] [dict get $form exp_year]}
             switch {my switch_plan $uid [dict get $form subscription] [dict get $form offer] [dict get $form quote]}
             cancel {my cancel $uid [dict getdef $form subscription ""] [dict getdef $form mode ""]}
             preferences {

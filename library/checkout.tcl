@@ -115,6 +115,10 @@ oo::define ::ttrek::web::payments::Service {
         if {$kind eq "setup"} {
             ::ttrek::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
         }
+        return [my VerifiedCard $account $billingId]
+    }
+
+    method VerifiedCard {account billingId} {
         set cards [my CheckoutCards $account $billingId]
         if {![dict exists $cards $billingId]} {::ttrek::web::payments::fail 404 "Saved card unavailable."}
         set method [dict get $cards $billingId id]
