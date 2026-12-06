@@ -70,11 +70,30 @@ function checkout(form, stripe) {
     const button = form.querySelector("button");
     const element = form.querySelector("#payment-element");
     const inputs = form.querySelectorAll("[data-billing]");
+    const address = form.querySelector("#billing-address");
+    if (address) {
+        const originals = new Map();
+        function fillAddress() {
+            const values = address.value ? JSON.parse(address.value) : {};
+            for (const input of inputs) {
+                if (Object.hasOwn(values, input.dataset.billing)) {
+                    if (!originals.has(input)) originals.set(input, input.value);
+                    input.value = values[input.dataset.billing];
+                } else if (originals.has(input)) {
+                    input.value = originals.get(input);
+                    originals.delete(input);
+                }
+            }
+        }
+        address.addEventListener("change", fillAddress);
+        if (address.value) fillAddress();
+    }
     let enterCard;
     let ready = false;
     function selectMethod() {
         const saved = Boolean(picker?.value);
         element.hidden = saved;
+        if (address) address.closest("label").hidden = saved;
         for (const input of inputs) {
             input.disabled = saved;
             input.closest("label").hidden = saved;

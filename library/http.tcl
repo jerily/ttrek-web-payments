@@ -148,6 +148,10 @@ oo::define ::ttrek::web::payments::Service {
             signed_in [list BOOL [expr {$uid ne {}}]] permissions [list L [lmap grant $grants {list S $grant}]]]]
         set context [::ttrek::web::core::layout_fields $context [dict get $config layout_context] $request $requestContext]
         set context [::ttrek::web::core::page_layout $context $requestContext]
+        if {$view eq "checkout" && [dict get $config billing_addresses] ne {}} {
+            set fieldsShown [lmap control [lindex [dict get $fields controls] 1] {lindex [dict get [lindex $control 1] key] 1}]
+            dict set context billing_addresses [{*}[dict get $config billing_addresses] $uid $fieldsShown]
+        }
         if {$view eq "checkout" && [lindex [dict get $fields mode] 1] ne "setup"} {
             set cards {}
             foreach card [{*}[my PagePayments $uid] saved_cards] {

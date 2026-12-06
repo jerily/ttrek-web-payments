@@ -24,7 +24,7 @@ async function browser(mode, profile, options = {}) {
         elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
         dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
-        querySelector: selector => selector === "button" ? button : {},
+        querySelector: selector => selector === "button" ? button : selector === "#billing-address" ? options.address : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
     };
@@ -214,4 +214,18 @@ test("installed stripe-js module loads Endive and completes reload recovery", {s
     await ctx.submit();
     assert.deepEqual(ctx.requests, ["https://js.stripe.com/endive/stripe.js"]);
     assert.deepEqual(ctx.calls.map(call => call[0]), ["fetch", "handleNextAction", "return"]);
+});
+
+test("selecting a billing address fills configured inputs and keeps email", async () => {
+    let select;
+    const label = {};
+    const address = {value: '{"postal_code":"02108"}', closest: () => label,
+        addEventListener(event, callback) { if (event === "change") select = callback; }};
+    const ctx = await browser("payment", {postal_code: "", email: "buyer@example.com"}, {address});
+    assert.deepEqual(ctx.inputs.map(input => input.value), ["02108", "buyer@example.com"]);
+    ctx.inputs[1].value = "updated@example.com";
+    address.value = "";
+    select();
+    assert.deepEqual(ctx.inputs.map(input => input.value), ["", "updated@example.com"]);
+    assert.equal(label.hidden, false);
 });

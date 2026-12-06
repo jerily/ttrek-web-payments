@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.27
+package require -exact ttrek-web-payments::manifest 0.1.28
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -87,7 +87,7 @@ oo::class create ::ttrek::web::payments::Service {
             disable_stripe_link true stripe_usage off_session
             allowed_payment_methods {card google_pay apple_pay}
             master_template {} templates {} template_renderer {} validate_templates true layout_context {}
-            title Billing properties {} assets_url {}
+            title Billing properties {} assets_url {} billing_addresses {}
         } {*}$settings]
         if {[dict exists $settings custom_fields] && ![dict exists $settings checkout_fields]} {
             dict set config checkout_fields custom
@@ -277,4 +277,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.27
+package provide ttrek-web-payments 0.1.28

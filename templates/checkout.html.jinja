@@ -22,6 +22,14 @@
     </label>
     {% endif %}
     <div id="payment-element"></div>
+    {% if billing_addresses %}
+    <label>{{ widget("payments_ui:billing_address") }}
+      <select id="billing-address">
+        <option value="">{{ widget("payments_ui:enter_billing_address") }}</option>
+        {% for address in billing_addresses %}<option value="{{ address.values }}"{% if address.selected %} selected{% endif %}>{{ address.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
     {% for field in controls %}
     <label>{{ widget("payments_ui:" ~ field.label_key) }}
       <input data-billing="{{ field.key }}" type="{{ field.type }}" autocomplete="{{ field.autocomplete }}" value="{{ field.value }}"
