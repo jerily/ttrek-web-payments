@@ -23,7 +23,7 @@ async function browser(mode, profile, options = {}) {
         id: mode === "recover" ? "recover" : "checkout",
         elements: {namedItem: () => picker},
         action: "https://billing.example/billing/submit",
-        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, key: "pk_test_fixture", mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
+        dataset: {stripeCouldNotLoadRefreshToTryAgain: "Stripe could not load", setupFutureUsage, processing: options.processing, key: "pk_test_fixture", mode, linkWallet, allowedPaymentMethods, amount: "1000", currency: "usd", return: "/billing/return"},
         querySelector: selector => selector === "button" ? button : selector === "#billing-address" ? options.address : {},
         querySelectorAll: () => inputs,
         addEventListener(event, fn) {if (event === "submit") submit = fn;}
@@ -93,6 +93,15 @@ async function browser(mode, profile, options = {}) {
     }});
     return {calls, requests, state, message, form, button, inputs, submit: () => submit({preventDefault() {}})};
 }
+
+test("bank redirects and immediate confirmations both go to local webhook progress", async () => {
+    const path = "/billing/processing/checkout_fixture";
+    const ctx = await browser("payment", {}, {processing: path});
+    await ctx.submit();
+    const confirmation = ctx.calls.find(([method]) => method === "confirmPayment")[1];
+    assert.equal(confirmation.confirmParams.return_url, "https://billing.example" + path);
+    assert.deepEqual(ctx.calls.at(-1), ["return", path]);
+});
 
 for (const [mode, step, method] of [["setup", "setup", "confirmSetup"], ["payment", "payment", "confirmPayment"],
                                     ["subscription", "payment", "confirmPayment"], ["subscription", "setup", "confirmSetup"]]) {

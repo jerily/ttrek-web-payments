@@ -1,16 +1,13 @@
 {% extends "layout-page.html.jinja" %}
 {% block body %}{% include "icons.jinja" %}{% include "widgets.jinja" %}
 {% include "assets.html.jinja" %}
+<script defer src="{{ assets }}/updates.js"></script>
 <div class="web-payments web-payments-billing">
   <header class="billing-header">
     <div>
       <h1>{{ widget("payments_ui:billing") }}</h1>
       <p class="billing-account">{{ widget("payments_ui:billing_account") }} <strong>#{{ account_label }}</strong></p>
     </div>
-    <form method="post" action="{{ prefix }}/refresh">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit"><img src="{{ icon_url('lucide/refresh-cw') }}" width="16" height="16" alt=""> {{ widget("payments_ui:refresh") }}</button>
-    </form>
     {% if not history_only %}<a class="billing-button" href="{{ prefix }}/save-method">{{ widget("payments_ui:save_a_payment_method") }}</a>{% endif %}
   </header>
 
@@ -28,7 +25,7 @@
     {% endif %}
     {% if notice %}<p class="billing-notice" role="status">{{ notice }}</p>{% endif %}
     {% if recover %}
-    <form class="billing-notice" id="recover" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return">
+    <form class="billing-notice" id="recover" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" action="{{ prefix }}/reload/confirm" method="post" data-key="{{ key }}" data-return="{{ prefix }}/return"{% if reload_id %} data-processing="{{ prefix }}/processing/{{ reload_id }}"{% endif %}>
       <input name="csrf" type="hidden" value="{{ csrf }}"><button disabled>{{ widget("payments_ui:confirm_pending_reload") }}</button><p id="error" role="alert"></p>
     </form>
     {% endif %}
@@ -87,7 +84,11 @@
           </form>
         </details>
         {% endif %}
-        {% if row.document_url %}<a class="billing-document" href="{{ row.document_url }}" rel="noreferrer">{{ widget("payments_ui:" ~ row.document_label) }}</a>
+        {% if row.payable_record %}<form method="post" action="{{ prefix }}/pay-invoice">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="record" value="{{ row.payable_record }}">
+          <button>{{ widget("payments_ui:pay_now") }}</button>
+        </form>
+        {% elif row.document_url %}<a class="billing-document" href="{{ row.document_url }}" rel="noreferrer">{{ widget("payments_ui:" ~ row.document_label) }}</a>
         {% elif row.document_record %}<form class="billing-document" method="post" action="{{ prefix }}/document">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="record" value="{{ row.document_record }}">
           <button>{{ widget("payments_ui:" ~ row.document_label) }}</button>
@@ -115,9 +116,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    {% if section.next %}<form class="billing-more" method="post" action="{{ prefix }}/refresh?section={{ section.resource }}&amp;after={{ section.next }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ widget("payments_ui:more_name") | replace("%name%", widget("payments_ui:" ~ section.label_key)) }}</button>
-    </form>{% endif %}
+    {% if section.next %}<a class="billing-more" href="{{ prefix }}?section={{ section.resource }}&amp;after={{ section.next }}">{{ widget("payments_ui:more_name") | replace("%name%", widget("payments_ui:" ~ section.label_key)) }}</a>{% endif %}
   </section>
   {% endfor %}
 </div>

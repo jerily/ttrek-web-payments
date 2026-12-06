@@ -15,7 +15,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Create one Stripe customer per local account using a durably reserved idempotency key.
-    method Customer {account} {
+    method Customer {client account} {
         if {[dict getdef $account customer ""] ne ""} {return [dict get $account customer]}
         set id [dict get $account id]
         set now [clock seconds]
@@ -26,7 +26,7 @@ oo::define ::ttrek::web::payments::Service {
         if {$now - [dict get $row customer_since] >= 82800} {
             ::ttrek::web::payments::fail 409 "Customer creation needs reconciliation."
         }
-        set customer [dict get [$stripe customers create -params [list {metadata[web_payments_account]} $id] \
+        set customer [dict get [$client customers create -params [list {metadata[web_payments_account]} $id] \
             -idempotency_key $id] id]
         dict set params customer [my Seal [list customer $id] $customer]
         dict set params tag [my Tag customer $customer]
@@ -37,12 +37,16 @@ oo::define ::ttrek::web::payments::Service {
 
     # Associate a verified existing Stripe customer with a host user through a trusted server call.
     method link_customer {uid customer} {
+        my Payment link_customer LinkCustomer $uid $customer
+    }
+
+    method LinkCustomer {client uid customer} {
         set account [my Account $uid]
         set id [dict get $account id]
         set current [dict getdef $account customer ""]
         if {$current eq $customer && $current ne ""} {return $customer}
         if {$current ne ""} {::ttrek::web::payments::fail 409 "Billing account already has a Stripe customer."}
-        set record [$stripe customers retrieve $customer]
+        set record [$client customers retrieve $customer]
         set owner [dict getdef $record metadata web_payments_account ""]
         if {[dict get $record id] ne $customer || [dict getdef $record deleted 0] ||
             [dict get $record livemode] != $live || ($owner ne "" && $owner ne $id)} {

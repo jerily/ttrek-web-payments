@@ -1,6 +1,6 @@
 {
   "name": "ttrek-web-payments",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "description": "Mount Stripe billing, credit purchases and automatic reloads.",
   "languages": [
     "TCL"

@@ -89,11 +89,15 @@ oo::define ::ttrek::web::payments::Service {
 
     # List configured offers or read all active fixed prices with their products.
     method catalog {} {
+        my Payment sync_catalog SyncCatalog
+    }
+
+    method SyncCatalog {client} {
         if {[dict get $config catalog_file] ne ""} {return $fileOffers}
         set offers {}
         set params {active true limit 100 {expand[]} data.product}
         while {1} {
-            set page [$stripe prices list -params $params]
+            set page [$client prices list -params $params]
             foreach price [dict get $page data] {
                 set offer [::ttrek::web::payments::price_offer prices $price [dict get $price product]]
                 if {$offer eq {}} {continue}
@@ -108,11 +112,15 @@ oo::define ::ttrek::web::payments::Service {
 
     # A single Stripe request creates both objects. Concurrent identical requests share its key.
     method create_offer {uid key nickname amount currency {interval {}} {group {}}} {
+        my Payment create_offer CreateOffer $uid $key $nickname $amount $currency $interval $group
+    }
+
+    method CreateOffer {client uid key nickname amount currency {interval {}} {group {}}} {
         ::ttrek::web::payments::validate_offer $key $nickname $amount $currency $interval $group
         if {[dict get $config catalog_file] ne {}} {
             ::ttrek::web::payments::fail 409 "This mount uses a file catalog."
         }
-        set page [$stripe prices list -params [list {lookup_keys[]} $key {expand[]} data.product limit 1]]
+        set page [$client prices list -params [list {lookup_keys[]} $key {expand[]} data.product limit 1]]
         if {[llength [dict get $page data]]} {
             set price [lindex [dict get $page data] 0]
             set offer [::ttrek::web::payments::price_offer prices $price [dict get $price product]]
@@ -128,7 +136,7 @@ oo::define ::ttrek::web::payments::Service {
             if {$interval ne {}} {dict set fields {recurring[interval]} $interval}
             if {$group ne {}} {dict set fields {metadata[subscription_group]} $group}
             set token [::ttrek::web::payments::quote_tag [list create_offer $tenant $fields]]
-            set price [$stripe prices create -params $fields -idempotency_key $token]
+            set price [$client prices create -params $fields -idempotency_key $token]
         }
         # Publish the catalog used by checkout GET before returning its link.
         my catalog
@@ -143,11 +151,11 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Check the current catalog and Stripe terms against the displayed or consented quote.
-    method CheckQuote {key terms} {
+    method CheckQuote {client key terms} {
         set offer [my Offer $key]
         if {[dict get $config catalog_file] ne ""} {
             set resource [dict get $offer resource]
-            set price [$stripe $resource retrieve [dict get $offer id] -params {{expand[]} product}]
+            set price [$client $resource retrieve [dict get $offer id] -params {{expand[]} product}]
             dict set price metadata credits [dict get $offer credits]
             dict set price metadata subscription_group [dict get $offer subscription_group]
             set remote [::ttrek::web::payments::price_offer $resource $price [dict get $price product]]

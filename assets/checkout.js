@@ -51,7 +51,7 @@ function cardEntry(form, stripe, onReady) {
         }
         const confirmation = {
             elements, clientSecret: step.client_secret, redirect: "if_required",
-            confirmParams: {return_url: new URL(form.dataset.return, location.origin).href}
+            confirmParams: {return_url: new URL(form.dataset.processing || form.dataset.return, location.origin).href}
         };
         const data = {billing_details: details};
         if (mode === "setup" || options.setupFutureUsage === "off_session") data.allow_redisplay = "always";
@@ -117,7 +117,7 @@ function checkout(form, stripe) {
             const step = await requestStep(form, body);
             if (step.mode === "complete") return;
             const data = {payment_method: step.payment_method,
-                return_url: new URL(form.dataset.return, location.origin).href};
+                return_url: new URL(form.dataset.processing || form.dataset.return, location.origin).href};
             const result = step.mode === "setup"
                 ? await stripe.confirmCardSetup(step.client_secret, data)
                 : await stripe.confirmCardPayment(step.client_secret, data);
@@ -178,8 +178,11 @@ async function startBilling(moduleUrl) {
         button.disabled = true;
         message.textContent = "";
         try {
+            if (form.dataset.processing) {
+                try { sessionStorage.setItem(form.dataset.processing, form.dataset.return); } catch {}
+            }
             await submit();
-            location.assign(form.dataset.return);
+            location.assign(form.dataset.processing || form.dataset.return);
         } catch (error) {
             message.textContent = error.message || form.dataset.paymentCouldNotBeConfirmedTryAgain;
             button.disabled = false;

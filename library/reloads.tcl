@@ -4,8 +4,19 @@ proc ::ttrek::web::payments::quote_tag {terms} {
 }
 
 oo::define ::ttrek::web::payments::Service {
+    method reload_preferences {uid enabled {minimum {}} {pack {}} {card {}} {consent {}}} {
+        if {$enabled eq "0"} {return [my preferences $uid 0]}
+        if {$enabled ne "1" || $consent ne "yes"} {::ttrek::web::payments::fail 400 "Consent is required for off-session reloads."}
+        lassign [split $pack ~] key tag
+        my preferences $uid 1 $minimum $key $card $tag
+    }
+
     # Record new off-session consent or revoke an existing agreement.
     method preferences {uid enabled {minimum {}} {key {}} {method {}} {tag {}}} {
+        my Payment reload_preferences SetReloadPreferences $uid $enabled $minimum $key $method $tag
+    }
+
+    method SetReloadPreferences {client uid enabled {minimum {}} {key {}} {method {}} {tag {}}} {
         if {![string is boolean -strict $enabled]} {::ttrek::web::payments::fail 400 "Invalid reload setting."}
         set account [my Account $uid]
         set params [dict create account [dict get $account id] now [clock seconds]]
@@ -16,12 +27,16 @@ oo::define ::ttrek::web::payments::Service {
             set terms [::ttrek::web::payments::quote $offer]
             if {[dict get $terms interval] ne "" || ![dict get $terms credits] ||
                 [::ttrek::web::payments::quote_tag $terms] ne $tag} {::ttrek::web::payments::fail 409 "Review the current credit pack."}
-            my CheckQuote $key $terms
+            my CheckQuote $client $key $terms
             set customer [dict getdef $account customer ""]
             if {$customer eq ""} {::ttrek::web::payments::fail 400 "Save a payment method first."}
-            set pm [$stripe customers retrieve_payment_method $customer $method]
-            if {[dict get $pm customer] ne $customer || [dict get $pm type] ne "card"} {
-                ::ttrek::web::payments::fail 400 "Select a saved card for this customer."
+            if {[string match bill_* $method]} {
+                set method [my VerifiedCard $client $account $method]
+            } else {
+                set pm [$client customers retrieve_payment_method $customer $method]
+                if {[dict get $pm customer] ne $customer || [dict get $pm type] ne "card"} {
+                    ::ttrek::web::payments::fail 400 "Select a saved card for this customer."
+                }
             }
             set params [dict merge $params [dict create id [::ttrek::web::payments::new_id consent] terms $terms \
                 minimum $minimum key $key]]
@@ -133,7 +148,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Process one leased job with the same idempotency key after an uncertain response.
-    method ProcessOne {job} {
+    method ProcessOne {client job} {
         set now [clock seconds]
         set claim [::ttrek::web::payments::new_id claim]
         set params [dict create id $job claim $claim now $now expiry [expr {$now+120}]]
@@ -145,10 +160,10 @@ oo::define ::ttrek::web::payments::Service {
         dict set params account [dict get $row account]
         dict set params consent [dict get $row consent]
         try {
-            if {![dict get $row sent_at]} {my CheckQuote [dict get $row offer] $terms}
+            if {![dict get $row sent_at]} {my CheckQuote $client [dict get $row offer] $terms}
             set customer [my AuthorizeReload $row $params]
             if {$customer eq ""} {return}
-            set pi [$stripe payment_intents create -idempotency_key $job -params [list customer $customer \
+            set pi [$client payment_intents create -idempotency_key $job -params [list customer $customer \
                 amount [dict get $terms amount] currency [dict get $terms currency] payment_method [my Unseal [list reload-method [dict get $row account] [dict get $row consent]] [dict get $row method]] \
                 off_session true confirm true {metadata[web_payments_order]} $job]]
             my ReloadResponse $row $pi $claim
@@ -186,6 +201,10 @@ oo::define ::ttrek::web::payments::Service {
 
     # Run due jobs either in a bounded batch or for a single account.
     method process {args} {
+        my Payment process_reloads ProcessReloads {*}$args
+    }
+
+    method ProcessReloads {client args} {
         set options [::ttrek::web::core::options {-limit 100 -user_id {} -customer_id {}} {*}$args]
         set limit [dict get $options -limit]
         ::ttrek::web::payments::batch_limit $limit
@@ -204,7 +223,7 @@ oo::define ::ttrek::web::payments::Service {
             $params {created_at,id} $limit] {
             set id [dict get $item id]
             try {
-                my ProcessOne $id
+                my ProcessOne $client $id
             } trap {STRIPE} {} {
                 # Leave the lease in place to bound retries after transient Stripe failures.
                 dict set result $id retry

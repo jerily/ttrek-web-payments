@@ -1,0 +1,14 @@
+{% extends "layout-page.html.jinja" %}
+{% block body %}
+{% include "widgets.jinja" %}
+<div class="web-payments" id="payment-progress" data-status="{{ status }}" data-billing="{{ prefix }}">
+  <h1>{{ widget("payments_ui:billing") }}</h1>
+  <div role="status" aria-live="polite">
+    <p data-waiting{% if status in ["succeeded", "canceled", "failed"] %} hidden{% endif %}><progress></progress> {{ widget("payments_ui:processing_payment") }}</p>
+    <p data-success{% if status != "succeeded" %} hidden{% endif %}>{{ widget("payments_ui:payment_complete") }}</p>
+    <p data-failure{% if status != "failed" and status != "canceled" %} hidden{% endif %}>{{ widget("payments_ui:payment_incomplete") }}</p>
+  </div>
+  <a href="{{ prefix }}">{{ widget("payments_ui:billing") }}</a>
+  <script defer src="{{ assets }}/progress.js"></script>
+</div>
+{% endblock %}

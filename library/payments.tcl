@@ -11,7 +11,7 @@ package require ttrek-web-core::support-ids 0.2.18
 package require topenapi 0.2
 package require ttrek-web-user 2.0.7
 package require jinja2 0.2
-package require -exact ttrek-web-payments::manifest 0.1.30
+package require -exact ttrek-web-payments::manifest 0.1.31
 
 namespace eval ::ttrek::web::payments {
     variable root [file dirname [file dirname [info script]]]
@@ -63,7 +63,7 @@ proc ::ttrek::web::payments::stripe_keys {publishable secret} {
     return [dict create stripe_publishable_key $publishable stripe_secret_key $secret mode $mode]
 }
 
-package require ttrek-web-payments::handler 1.5
+package require ttrek-web-payments::handler 1.6
 
 oo::class create ::ttrek::web::payments::Service {
     variable templates db tableSchema tenant users config stripe webhookSecret webhookHandler fileOffers checkoutFields operations live prefix aead mac ownedKeys
@@ -154,6 +154,17 @@ oo::class create ::ttrek::web::payments::Service {
         set stripe [::stripe::subscriptions::Client new -api_key $secret]
     }
 
+    # Bind the authorized operation and arguments in the parent. The child receives only payments.
+    method Payment {operation implementation args} {
+        set child [interp create -safe]
+        try {
+            set backend [namespace code [list my $implementation $stripe {*}$args]]
+            interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments $prefix {expr true} \
+                [dict create bound_operation $operation] $backend
+            $child eval [list payments $operation]
+        } finally {interp delete $child}
+    }
+
     # Release the HTTP session when its host tears down the mount.
     destructor {
         if {[info exists stripe]} {$stripe destroy}
@@ -242,7 +253,12 @@ oo::class create ::ttrek::web::payments::Service {
         foreach path [list $prefix $prefix/] {
             $router add GET $path [list ::ttrek::web::payments::dispatch [self] billing_history] -strict true
         }
-        $router add POST $prefix/refresh [list ::ttrek::web::payments::dispatch [self] refresh_history] -strict true
+        $router add POST $prefix/webhook [list ::ttrek::web::payments::dispatch [self] webhook] -strict true
+        $router add GET $prefix/processing/:id [list ::ttrek::web::payments::dispatch [self] processing] -strict true
+        $router add POST $prefix/pay-invoice [list ::ttrek::web::payments::dispatch [self] pay_invoice] -strict true
+        $router add GET $prefix/orders/:id [list ::ttrek::web::payments::dispatch [self] order] -strict true
+        $router add POST $prefix/submit [list ::ttrek::web::payments::dispatch [self] submit] -strict true
+        $router add GET $prefix/return [list ::ttrek::web::payments::dispatch [self] return] -strict true
         $router add POST $prefix/document [list ::ttrek::web::payments::dispatch [self] document] -strict true
         $router add GET $prefix/assets/:file [list ::ttrek::web::payments::dispatch [self] asset] -strict true
     }
@@ -277,4 +293,4 @@ namespace eval ::ttrek::web::payments {
     }
     unset module
 }
-package provide ttrek-web-payments 0.1.30
+package provide ttrek-web-payments 0.1.31

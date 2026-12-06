@@ -153,7 +153,7 @@ test checkout-close-race {reconcile a successful confirmation racing the cancell
         my unknown payment_intents $action $id {*}$args
     }
     list [$service close_checkout $uid $order] [dict get [stored orders $order] status]
-} -cleanup stop -result {succeeded paid}
+} -cleanup stop -result {processing waiting}
 
 test checkout-2 {changing the live price rejects the quote before creating an intent} -setup start -body {
     set order [dict get [$service checkout $uid credits-100] id]
@@ -223,7 +223,7 @@ test hosted-invoice-retry {repeated success after a lost attachment response iss
         [$stripe count invoices attach_payment] [expr {[lsort -unique $urls] eq "https://invoice.stripe.com/i/acct_fixture/$invoice"}]
 } -cleanup stop -result {{STRIPE TRANSPORT} 100 100 1 1 1 1 1 1}
 
-test invoice-recover-draft {polling reports payment success and a later webhook recovers the original Stripe draft} -setup start -body {
+test invoice-recover-draft {polling waits for signed settlement and webhook replay recovers the original Stripe draft} -setup start -body {
     set order [dict get [$service order_checkout $uid 1200 usd] id]
     $service submit $uid $order
     set pi [dict get [stored orders $order] remote]
@@ -231,11 +231,12 @@ test invoice-recover-draft {polling reports payment success and a later webhook 
     $stripe put payment_intents $obj
     $stripe behavior invoice_create_timeout
     set state [$service payment_status $uid $order]
+    catch {$service webhook {*}[delivery $obj]}
     update_fixture_order $order [dict create invoice_started_at [expr {[clock seconds] - 90000}]]
     $service webhook {*}[delivery $obj]
     list $state [dict get [stored orders $order] invoice_issued] [$stripe count invoices create] [$stripe count invoices list] \
         [$stripe count payment_intents create] [$stripe count invoices attach_payment]
-} -cleanup stop -result {succeeded 1 1 1 1 1}
+} -cleanup stop -result {processing 1 1 1 1 1}
 
 test invoice-resume-email-less-order {reuse a pending draft and expose its paid invoice URL without emailing or charging again} -setup start -body {
     set order [dict get [$service order_checkout $uid 1200 usd] id]
@@ -471,6 +472,71 @@ test debit-mysql-snapshot {a competing debit can be retried after its transactio
         ::tpersist::db_disconnect $conn($worker)
     }
 } -result {10 7 {TDBC CONSTRAINT_VIOLATION 23000 MYSQL 1062} 7}
+
+test retry-invoice {the buyer confirms the existing failed invoice and waits for signed settlement} -setup start -body {
+    $stripe existing cus_retry
+    $service link_customer $uid cus_retry
+    set now [clock seconds]
+    set invoice {id in_retry object invoice customer cus_retry currency usd status open total 1200 amount_remaining 1200
+        amount_due 1200 attempt_count 1 billing_reason subscription_cycle collection_method charge_automatically
+        number INV-105 hosted_invoice_url https://invoice.stripe.com/i/fixture}
+    dict set invoice created $now
+    $stripe put invoices [dict merge $invoice {livemode 0 confirmation_secret {client_secret original_secret}}]
+    set payload [lindex [::ttrek::web::payments::strings $invoice] 1]
+    $service webhook {*}[signed_delivery $payload evt_created invoice.created $now]
+    set backend [list apply {{svc uid op args} {$svc $op $uid {*}$args}} $service $uid]
+    set pay [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} true $backend]
+    set initial [lindex [dict get [$service billing_summary $uid] sections invoices rows] 0]
+    if {[dict exists $initial payable_record] || [dict exists $initial hosted_invoice_url]} {error "Invoice exposed an early action or hosted URL"}
+    set failed [signed_delivery $payload evt_failed invoice.payment_failed $now]
+    $service webhook {*}$failed
+    $service webhook {*}$failed
+    set summary [$service billing_summary $uid]
+    set record [dict get [lindex [dict get $summary sections invoices rows] 0] payable_record]
+    set before [$stripe call_count]
+    set order [dict get [{*}$pay pay_invoice $record] id]
+    set checkout [$service checkout_details $uid $order]
+    catch {$service pay_invoice other $record} msg foreign
+    if {[dict get $checkout mode] ne "payment" || [dict get $checkout terms amount] != 1200 ||
+        [dict get $foreign -errorcode] ne {WEB PAYMENTS 404} || [$stripe call_count] != $before} {error "Invalid local invoice reservation"}
+    set step [$service submit $uid $order]
+    set same [$service submit $uid $order]
+    set before [$stripe call_count]
+    set status [$service payment_status $uid $order]
+    set local [expr {[$stripe call_count] == $before}]
+    $service webhook {*}[signed_delivery $payload evt_manual_repeat invoice.payment_failed $now]
+    if {[$service payment_status $uid $order] ne "failed"} {error "A failed retry did not end the wait"}
+    $service submit $uid $order
+    if {[$service payment_status $uid $order] ne "processing"} {error "A new retry reused the previous decline"}
+    dict set payload status {S paid}
+    dict set payload amount_remaining {N 0}
+    $service webhook {*}[signed_delivery $payload evt_paid invoice.paid $now]
+    dict set payload status {S open}
+    dict set payload amount_remaining {N 1200}
+    $service webhook {*}[signed_delivery $payload evt_old invoice.updated $now]
+    set summary [$service billing_summary $uid]
+    set current [lindex [dict get $summary sections invoices rows] 0]
+    list [dict get $step client_secret] [expr {$step eq $same}] $status $local [$service payment_status $uid $order] \
+        [dict exists $current payable_record] [llength [dict get $summary sections payment_failures rows]] [$stripe count payment_intents create]
+} -cleanup stop -result {original_secret 1 processing 1 succeeded 0 1 0}
+
+test buyer-action-access {buyer operations require authenticated writes and narrow typed arguments} -body {
+    set target ::ttrek::web::payments::safe_interp_payments
+    set card bill_000000000000000000000000001
+    set quote [string repeat a 64]
+    foreach args [list [list pay_invoice $card] [list open_document $card] confirm_reload \
+        {cancel_subscription sub_123 keep} [list switch_plan sub_123 monthly $quote] {reload_preferences 0}] {
+        catch {$target /billing {expr true} account_read list {*}$args} msg opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 403}} {error "GET permitted $args"}
+    }
+    foreach args {{pay_invoice in_untrusted} {confirm_reload other} {cancel_subscription sub_123 invalid}
+        {switch_plan sub_123 monthly stale} {reload_preferences 1 10 junk pm_other yes}} {
+        catch {$target /billing {expr true} true list {*}$args} msg opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 422}} {error "Invalid arguments accepted"}
+    }
+    list [$target /billing {expr true} true list cancel_subscription sub_123 period_end] \
+        [$target /billing {expr true} true list confirm_reload]
+} -result {{cancel_subscription sub_123 period_end} confirm_reload}
 
 source [file join $root tests http.test]
 source [file join $root tests subscriptions.test]

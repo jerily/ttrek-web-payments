@@ -37,7 +37,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # A cancel can follow a lost schedule-create response before the buyer retries the switch.
-    method ChangeForCancel {sub} {
+    method ChangeForCancel {client sub} {
         set schedule [dict getdef $sub schedule {}]
         if {$schedule eq {}} {return {}}
         set change [my AttachedChange $sub]
@@ -48,7 +48,7 @@ oo::define ::ttrek::web::payments::Service {
         set change [lindex [my Select wp_subscription_switches * {source_tag=:source} [dict create source $source]] 0]
         if {$change eq {} || [dict get $change mode] ne "next_renewal" || [dict getdef $change schedule {}] ne {} ||
             [dict get $change created_at] <= [clock seconds]-82800} {return {}}
-        set replay [$stripe subscription_schedules create -params [list from_subscription [dict get $sub id]] \
+        set replay [$client subscription_schedules create -params [list from_subscription [dict get $sub id]] \
             -idempotency_key [dict get $change id]]
         if {[dict get $replay id] ne $schedule} {return {}}
         return $change
@@ -86,24 +86,28 @@ oo::define ::ttrek::web::payments::Service {
         ::tpersist::db_execute $db $delete -params [dict create id $id]
     }
 
-    method ReleaseSchedule {schedule change} {
-        $stripe subscription_schedules release $schedule -idempotency_key [my Tag release $schedule]
+    method ReleaseSchedule {client schedule change} {
+        $client subscription_schedules release $schedule -idempotency_key [my Tag release $schedule]
         my ForgetChange [dict get $change id]
     }
 
     method switch_plan {uid sid key quote} {
+        my Payment switch_plan SwitchPlan $uid $sid $key $quote
+    }
+
+    method SwitchPlan {client uid sid key quote} {
         if {[dict get $config subscription_switch_mode] eq "disabled"} {
             ::ttrek::web::payments::fail 403 "Plan switching is disabled."
         }
         set account [my Account $uid]
         if {[dict getdef $account customer {}] eq {}} {::ttrek::web::payments::fail 404 "Subscription not found."}
-        set sub [$stripe subscriptions retrieve $sid]
+        set sub [$client subscriptions retrieve $sid]
         if {[dict get $sub customer] ne [dict get $account customer]} {::ttrek::web::payments::fail 404 "Subscription not found."}
         set offer [my Offer $key]
         if {[dict get $offer subscription_group] eq {}} {
             ::ttrek::web::payments::fail 409 "Choose a recurring price in the current subscription group."
         }
-        set state [my GroupState $account [dict get $offer subscription_group]]
+        set state [my GroupState $client $account [dict get $offer subscription_group]]
         if {[dict get $state state] ne "occupied" || [dict get $state subscription id] ne $sid} {
             ::ttrek::web::payments::fail 409 "Review the current subscription before switching plans."
         }
@@ -115,13 +119,13 @@ oo::define ::ttrek::web::payments::Service {
         if {$quote ne [my SwitchQuote $source $offer] || ![my CanSwitch $sub $source $quote $attached]} {
             ::ttrek::web::payments::fail 409 "The subscription or offer has changed. Review Billing."
         }
-        my CheckQuote $key [::ttrek::web::payments::quote $offer]
+        my CheckQuote $client $key [::ttrek::web::payments::quote $offer]
         if {[dict getdef $sub schedule {}] eq {}} {
             # The provider may have released a schedule before the local release response arrived.
             set previous [lindex [my Select wp_subscription_switches {id,schedule} {source_tag=:source AND schedule IS NOT NULL} \
                 [dict create source $source]] 0]
             if {$previous ne {}} {
-                set remote [$stripe subscription_schedules retrieve [dict get $previous schedule]]
+                set remote [$client subscription_schedules retrieve [dict get $previous schedule]]
                 if {[dict get $remote status] in {released completed canceled}} {my ForgetChange [dict get $previous id]}
             }
         }
@@ -136,18 +140,18 @@ oo::define ::ttrek::web::payments::Service {
         if {[dict get $change choice] ne $quote} {::ttrek::web::payments::fail 409 "Another plan change is in progress."}
         set id [dict get $change id]
         if {$attached ne {} && [dict get $attached confirmed]} {
-            my ReleaseSchedule [dict get $sub schedule] $attached
+            my ReleaseSchedule $client [dict get $sub schedule] $attached
             dict unset sub schedule
         }
         if {[dict get $config subscription_switch_mode] eq "next_renewal"} {
-            my ScheduleSwitch $sub $item $offer $change
+            my ScheduleSwitch $client $sub $item $offer $change
             return
         }
         set fields [list {items[0][id]} [dict get $item id] {items[0][price]} [dict get $offer id] \
             {items[0][quantity]} [dict getdef $item quantity 1] {metadata[web_payments_change]} $id \
             {billing_cycle_anchor[type]} now proration_behavior always_invoice payment_behavior error_if_incomplete]
         try {
-            set updated [$stripe subscriptions update $sid -params $fields -idempotency_key $id]
+            set updated [$client subscriptions update $sid -params $fields -idempotency_key $id]
         } trap {STRIPE HTTP 400} {message options} {
             if {[dict getdef $options -stripe_error type {}] eq "invalid_request_error"} {my ForgetChange $id}
             return -options $options $message
@@ -156,18 +160,18 @@ oo::define ::ttrek::web::payments::Service {
             my ForgetChange $id
             ::ttrek::web::payments::fail 402 "Payment could not be completed. Your current plan is still active."
         }
-        my SaveSummary $account subscriptions $updated
+        my SaveSummary $client $account subscriptions $updated
     }
 
-    method ScheduleSwitch {sub item offer change} {
+    method ScheduleSwitch {client sub item offer change} {
         set id [dict get $change id]
         set attached [dict getdef $sub schedule {}]
         if {[dict getdef $change schedule {}] ne {}} {
             if {$attached ne [dict get $change schedule]} {::ttrek::web::payments::fail 409 "The subscription schedule has changed."}
-            set schedule [$stripe subscription_schedules retrieve $attached]
+            set schedule [$client subscription_schedules retrieve $attached]
         } else {
             try {
-                set schedule [$stripe subscription_schedules create -params [list from_subscription [dict get $sub id]] -idempotency_key $id]
+                set schedule [$client subscription_schedules create -params [list from_subscription [dict get $sub id]] -idempotency_key $id]
             } trap {STRIPE HTTP 400} {message options} {
                 if {[dict getdef $options -stripe_error type {}] eq "invalid_request_error"} {my ForgetChange $id}
                 return -options $options $message
@@ -186,7 +190,7 @@ oo::define ::ttrek::web::payments::Service {
                 ::ttrek::web::payments::fail 409 "The subscription schedule has changed."
             }
             if {[dict getdef $phase add_invoice_items {}] ne {} || [dict getdef $phase trial_end 0] > [clock seconds]} {
-                my ReleaseSchedule $sid $change
+                my ReleaseSchedule $client $sid $change
                 ::ttrek::web::payments::fail 409 "Contact support to change this custom billing schedule."
             }
             set end [dict get $item current_period_end]
@@ -204,9 +208,9 @@ oo::define ::ttrek::web::payments::Service {
                 lappend fields {phases[1][duration][interval]} $interval {phases[1][duration][interval_count]} [dict get $offer count]
             }
             try {
-                $stripe subscription_schedules update $sid -params $fields -idempotency_key ${id}_phases
+                $client subscription_schedules update $sid -params $fields -idempotency_key ${id}_phases
             } trap {STRIPE HTTP 400} {message options} {
-                if {[dict getdef $options -stripe_error type {}] eq "invalid_request_error"} {my ReleaseSchedule $sid $change}
+                if {[dict getdef $options -stripe_error type {}] eq "invalid_request_error"} {my ReleaseSchedule $client $sid $change}
                 return -options $options $message
             }
         }

@@ -40,13 +40,26 @@ proc ::ttrek::web::payments::reload_form {prefix summary offers} {
     }
     set cards {}
     foreach row [dict getdef $summary sections payment_methods rows {}] {
-        if {[dict get $row type] eq "card"} {lappend cards [dict filter $row key id label]}
+        if {[dict get $row type] eq "card"} {
+            lappend cards [dict filter $row key id label saved_card]
+        }
     }
     return [dict merge [dict filter $summary key automatic enabled minimum agreement] \
         [dict create action $prefix/auto-reload packs $packs cards $cards]]
 }
 
 proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed backend operation args} {
+    # Native routes and jobs bind one business operation and its authenticated arguments.
+    # Application aliases never receive this grant or a provider client.
+    if {[dict exists $allowed bound_operation]} {
+        if {$operation ne [dict get $allowed bound_operation] || $operation ni {
+            checkout_submit close_checkout create_offer update_card_expiry open_document
+            switch_plan cancel_subscription confirm_reload reload_preferences process_reloads
+            link_customer sync_catalog import_history sync_subscription_group
+        }} {throw {TTREK DATA 403} "Operation unavailable in this scope."}
+        if {[llength $args]} {throw {TTREK DATA 422} "This operation uses its bound arguments."}
+        tailcall {*}$backend
+    }
     if {$operation eq "record_event" || $allowed eq "webhook"} {
         if {$allowed ne "webhook" || $operation ne "record_event"} {throw {TTREK DATA 403} "Operation unavailable in this scope."}
         if {[llength $args]} {throw {TTREK DATA 422} "The webhook supplies the verified event."}
@@ -112,8 +125,11 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
     if {$allowed ne "catalog_admin" && ![string is true -strict $allowed]} {return -code error -errorcode {TTREK DATA 403} "Payments require a signed-in same-origin POST on the current preview."}
     switch -- $operation {
-        offer_checkout - setup_checkout - order_checkout {
+        pay_invoice - offer_checkout - setup_checkout - order_checkout {
             switch -- $operation {
+                pay_invoice {
+                    if {[llength $args] != 1 || ![regexp {^bill_[A-Za-z0-9]{27}$} [lindex $args 0]]} {throw {TTREK DATA 422} "Expected a billing record ID."}
+                }
                 offer_checkout {
                     if {[llength $args] != 1 || ![regexp {^[A-Za-z0-9_-]{1,128}$} [lindex $args 0]]} {
                         throw {TTREK DATA 422} "Expected a catalog offer key."
@@ -133,6 +149,39 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
             set id [dict get $order id]
             return [dict create id $id checkout_url $prefix/orders/$id]
         }
+        confirm_reload {
+            if {[llength $args]} {throw {TTREK DATA 422} "Expected confirm_reload without arguments."}
+            tailcall {*}$backend $operation
+        }
+        open_document {
+            if {[llength $args] != 1 || ![regexp {^bill_[A-Za-z0-9]{27}$} [lindex $args 0]]} {throw {TTREK DATA 422} "Expected a billing record ID."}
+            tailcall {*}$backend $operation {*}$args
+        }
+        cancel_subscription {
+            lassign $args subscription mode
+            if {[llength $args] != 2 || ![regexp {^sub_[a-zA-Z0-9_]{1,250}$} $subscription] || $mode ni {period_end immediate keep}} {
+                throw {TTREK DATA 422} "Expected a subscription and cancellation mode."
+            }
+            tailcall {*}$backend $operation {*}$args
+        }
+        switch_plan {
+            lassign $args subscription offer quote
+            if {[llength $args] != 3 || ![regexp {^sub_[a-zA-Z0-9_]{1,250}$} $subscription] ||
+                ![regexp {^[A-Za-z0-9_-]{1,128}$} $offer] || ![regexp {^[a-f0-9]{32,128}$} $quote]} {
+                throw {TTREK DATA 422} "Expected a subscription, offer and current switch quote."
+            }
+            {*}$backend $operation {*}$args
+            return
+        }
+        reload_preferences {
+            lassign $args enabled minimum pack card consent
+            if {$args ne {0} && ([llength $args] != 5 || $enabled ne "1" || ![regexp {^[1-9][0-9]{0,8}$} $minimum] ||
+                ![regexp {^[A-Za-z0-9_-]{1,128}~[a-f0-9]{64}$} $pack] || ![regexp {^(bill_[A-Za-z0-9]{27}|pm_[A-Za-z0-9_]{1,250})$} $card] || $consent ne "yes")} {
+                throw {TTREK DATA 422} "Choose a credit threshold, quoted pack and saved card, and confirm consent."
+            }
+            {*}$backend $operation {*}$args
+            return
+        }
         update_card_expiry {
             if {[llength $args] != 3 || ![valid_card_expiry {*}$args]} {
                 throw {TTREK DATA 422} "Enter a valid card expiration month and year."
@@ -149,4 +198,4 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
 }
 
-package provide ttrek-web-payments::handler 1.5
+package provide ttrek-web-payments::handler 1.6

@@ -1,5 +1,10 @@
 {
   "entries": [
+    {"key":"processing_payment","translations":{"en":"Your payment is being processed."}},
+    {"key":"payment_complete","translations":{"en":"Confirmation received."}},
+    {"key":"payment_incomplete","translations":{"en":"Payment was not completed."}},
+    {"key":"payment_failures","translations":{"en":"Failed automatic payments"}},
+    {"key":"pay_now","translations":{"en":"Pay now"}},
     {"key":"billing_address","translations":{"en":"Billing address"}},
     {"key":"enter_billing_address","translations":{"en":"Enter billing details"}},
     {"key": "edit_expiration", "translations": {"en": "Edit expiration"}},
@@ -55,7 +60,7 @@
     {"key": "scheduled_plan_change_to_scheduled", "translations": {"en": "Scheduled plan change to %scheduled%."}, "placeholders": ["%scheduled%"]},
     {"key": "state_or_region", "translations": {"en": "State or region"}},
     {"key": "street_address", "translations": {"en": "Street address"}},
-    {"key": "stripe_could_not_load_refresh_to_try_again", "translations": {"en": "Stripe could not load. Refresh to try again."}},
+    {"key": "stripe_could_not_load_refresh_to_try_again", "translations": {"en": "Stripe could not load. Please try again later."}},
     {"key": "stripe_is_unavailable_showing_saved_records", "translations": {"en": "Stripe is unavailable. Showing saved records."}},
     {"key": "subscribe", "translations": {"en": "Subscribe"}},
     {"key": "subscription_availability_could_not_be_verified_try_again_shortly", "translations": {"en": "Subscription availability could not be verified. Try again shortly."}},

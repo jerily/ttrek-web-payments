@@ -130,6 +130,15 @@
       }
     },
     {
+      "id": "pay_invoice",
+      "summary": "Start on-session checkout for a failed automatic invoice.",
+      "methods": ["POST"],
+      "path": "/pay-invoice",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "pay_invoice"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "schemas/operations.json#/document"}
+    },
+    {
       "id": "document",
       "summary": "Open a saved billing record’s Stripe document.",
       "methods": ["POST"],
@@ -139,13 +148,12 @@
       "operations": {"POST": "schemas/operations.json#/document"}
     },
     {
-      "id": "refresh",
-      "summary": "Refresh billing history.",
-      "methods": ["POST"],
-      "path": "/refresh",
-      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "refresh"],
-      "access": {"signedIn": true},
-      "operations": {"POST": "schemas/operations.json#/refresh"}
+      "id": "processing",
+      "summary": "Display the signed-in buyer’s recorded checkout status.",
+      "methods": ["GET"],
+      "path": "/processing/:id",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "processing"],
+      "access": {"signedIn": true}
     },
     {
       "id": "submit",

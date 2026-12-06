@@ -47,7 +47,7 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     method CheckoutDetails {id kind title terms} {
-        return [dict create id $id mode $kind title $title terms $terms fields $checkoutFields \
+        return [dict create id $id mode [expr {$kind eq "invoice" ? "payment" : $kind}] title $title terms $terms fields $checkoutFields \
             allowed_payment_methods [join [dict get $config allowed_payment_methods]] \
             link_wallet [expr {[dict get $config disable_stripe_link] ? "never" : "auto"}]]
     }
@@ -56,7 +56,7 @@ oo::define ::ttrek::web::payments::Service {
     method reserved_order {uid id} {
         set owner [dict get [my Account $uid] id]
         set row [lindex [my Select wp_orders {kind,quote,status,checkout_title,invoice_description} \
-            {account=:account AND id=:id AND kind IN ('payment','setup','subscription')} [dict create account $owner id $id]] 0]
+            {account=:account AND id=:id AND kind IN ('payment','setup','subscription','invoice')} [dict create account $owner id $id]] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         if {[dict get $row status] eq "canceled"} {::ttrek::web::payments::fail 409 "This checkout was canceled."}
         set kind [dict get $row kind]
@@ -110,20 +110,20 @@ oo::define ::ttrek::web::payments::Service {
         return [dict create mode $kind client_secret [dict get $object client_secret]]
     }
 
-    method SelectedCard {account kind billingId} {
+    method SelectedCard {client account kind billingId} {
         if {$billingId eq ""} {return ""}
         if {$kind eq "setup"} {
             ::ttrek::web::payments::fail 400 "Saved-card selection is unavailable for this checkout."
         }
-        return [my VerifiedCard $account $billingId]
+        return [my VerifiedCard $client $account $billingId]
     }
 
-    method VerifiedCard {account billingId} {
+    method VerifiedCard {client account billingId} {
         set cards [my CheckoutCards $account $billingId]
         if {![dict exists $cards $billingId]} {::ttrek::web::payments::fail 404 "Saved card unavailable."}
         set method [dict get $cards $billingId id]
         set customer [dict get $account customer]
-        set card [$stripe customers retrieve_payment_method $customer $method]
+        set card [$client customers retrieve_payment_method $customer $method]
         if {[dict get $card id] ne $method || [dict getdef $card customer ""] ne $customer ||
             [dict get $card type] ne "card" || [dict getdef $card allow_redisplay ""] ne "always"} {
             ::ttrek::web::payments::fail 409 "Saved card unavailable. Choose another payment method."
@@ -133,13 +133,18 @@ oo::define ::ttrek::web::payments::Service {
 
     # Create or recover the authenticated user's intent only when the form is submitted.
     method submit {uid order {billingId original}} {
+        my Payment checkout_submit SubmitCheckout $uid $order $billingId
+    }
+
+    method SubmitCheckout {client uid order {billingId original}} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id] now [clock seconds]]
         set row [lindex [my Select wp_orders {*} \
-            {id=:id AND account=:account AND kind IN ('payment','setup','subscription')} \
+            {id=:id AND account=:account AND kind IN ('payment','setup','subscription','invoice')} \
             [dict filter $params key id account]] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         set kind [dict get $row kind]
+        if {$kind eq "invoice"} {return [my InvoiceConfirmation $client $account $row $billingId]}
         set resource [dict get {payment payment_intents setup setup_intents subscription subscriptions} $kind]
         set terms [dict get $row quote]
         set expand {}
@@ -157,7 +162,7 @@ oo::define ::ttrek::web::payments::Service {
         if {$replay && [dict exists $terms saved_method]} {
             set selected [my Unseal [list checkout_method $order] [dict get $terms saved_method]]
         } else {
-            set selected [my SelectedCard $account $kind $billingId]
+            set selected [my SelectedCard $client $account $kind $billingId]
         }
         set group [dict getdef $terms subscription_group {}]
         if {$remote eq {}} {
@@ -165,11 +170,11 @@ oo::define ::ttrek::web::payments::Service {
                 ::ttrek::web::payments::fail 409 "Checkout expired. Review billing before starting another."
             }
             if {[dict get $row offer] ne "" && ![dict get $row sent_at]} {
-                my CheckQuote [dict get $row offer] [dict remove $terms setup_future_usage]
+                my CheckQuote $client [dict get $row offer] [dict remove $terms setup_future_usage]
             }
-            set customer [my Customer $account]
+            set customer [my Customer $client $account]
             if {$group ne {}} {
-                set state [my GroupState [dict replace $account customer $customer] $group]
+                set state [my GroupState $client [dict replace $account customer $customer] $group]
                 if {[dict get $row sent_at] && [dict get $state claim] eq $order && [dict get $state remote] ne {}} {
                     set remote [dict get $state remote]
                     my BindRemote $order $remote
@@ -177,7 +182,19 @@ oo::define ::ttrek::web::payments::Service {
             }
         }
         if {$remote ne {}} {
-            set step [my Confirmation $kind [$stripe $resource retrieve $remote -params $expand]]
+            set step [my Confirmation $kind [$client $resource retrieve $remote -params $expand]]
+            if {$kind eq "payment" && [dict get $step mode] ne "complete"} {
+                set owner [dict get $account id]
+                set tag [my Tag payment_intents $remote]
+                set item [lindex [my Select wp_billing summary {resource='payment_intents' AND account=:owner AND external_id=:tag} [list owner $owner tag $tag]] 0]
+                if {$item ne {}} {
+                    set snapshot [my Unseal [list billing $owner payment_intents $tag] [dict get $item summary]]
+                    if {[dict exists $snapshot failed_attempt]} {
+                        dict set terms previous_failure [dict get $snapshot failed_attempt]
+                        my Update wp_orders {quote :terms} {account=:owner AND id=:id} [list terms $terms owner $owner id $order]
+                    }
+                }
+            }
             if {$selected ne ""} {dict set step payment_method $selected}
             return $step
         }
@@ -221,7 +238,7 @@ oo::define ::ttrek::web::payments::Service {
             }
         }
         try {
-            set object [$stripe $resource create -params $fields -idempotency_key $order]
+            set object [$client $resource create -params $fields -idempotency_key $order]
         } trap {STRIPE HTTP 400} {message options} {
             if {$group ne {} && [dict getdef $options -stripe_error type {}] eq "invalid_request_error"} {
                 ::tpersist::db_transaction $db {
@@ -254,14 +271,51 @@ oo::define ::ttrek::web::payments::Service {
         return $status
     }
 
-    # Read an owned one-time intent directly from Stripe, optionally canceling an unpaid intent.
+    # Browser and storefront status reads use only the buyer's verified local records.
     method payment_status {uid order {cancel false}} {
+        if {$cancel} {return [my CancelPayment $uid $order]}
+        set account [my Account $uid]
+        set owner [dict get $account id]
+        set row [lindex [my Select wp_orders {kind,status,remote,quote} {account=:owner AND id=:id} [list owner $owner id $order]] 0]
+        if {$row eq {}} {::ttrek::web::payments::fail 404 "Payment not found."}
+        if {[dict get $row kind] eq "invoice"} {return [my InvoiceStatus $account $row]}
+        switch -- [dict get $row status] {
+            paid - complete {return succeeded}
+            canceled - failed {return [dict get $row status]}
+            ready {return unbound}
+        }
+        set remote [dict getdef $row remote {}]
+        if {$remote eq {}} {return unbound}
+        set kind [dict get $row kind]
+        if {$kind eq "setup"} {return processing}
+        set resource [expr {$kind eq "subscription" ? "subscriptions" : "payment_intents"}]
+        set tag [my Tag $resource $remote]
+        set item [lindex [my Select wp_billing summary {account=:owner AND resource=:resource AND external_id=:tag} \
+            [list owner $owner resource $resource tag $tag]] 0]
+        if {$item ne {}} {
+            set summary [my Unseal [list billing $owner $resource $tag] [dict get $item summary]]
+            switch -- [dict get $summary status] {
+                active - trialing {return succeeded}
+                canceled - incomplete_expired {return canceled}
+                unpaid - past_due {return failed}
+            }
+            if {[dict exists $summary failed_attempt] && [dict get $summary failed_attempt] ne [dict getdef $row quote previous_failure {}]} {return failed}
+        }
+        return processing
+    }
+
+    # Explicit cancellation resolves any in-flight confirmation before releasing stock.
+    method CancelPayment {uid order} {
+        my Payment close_checkout CancelPaymentIntent $uid $order
+    }
+
+    method CancelPaymentIntent {client uid order} {
         set account [my Account $uid]
         set params [dict create id $order account [dict get $account id]]
         set row [lindex [my Select wp_orders {*} {account=:account AND id=:id AND kind='payment'} $params] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Payment not found."}
         if {[dict get $row status] eq "paid"} {
-            return [my SettledStatus $account $row]
+            return [my SettledStatus $client $account $row]
         }
         if {[dict get $row status] eq "canceled"} {return canceled}
         set remote [dict getdef $row remote ""]
@@ -269,38 +323,38 @@ oo::define ::ttrek::web::payments::Service {
         set terms [dict get $row quote]
         set options {}
         if {[dict exists $terms setup_future_usage]} {set options [list -params {{expand[]} payment_method}]}
-        set intent [$stripe payment_intents retrieve $remote {*}$options]
+        set intent [$client payment_intents retrieve $remote {*}$options]
         if {[dict get $intent id] ne $remote || [dict get $intent customer] ne [dict get $account customer] ||
             [dict get $intent livemode] != $live || [dict getdef $intent metadata web_payments_order ""] ne $order ||
             [dict get $intent amount] != [dict get $terms amount] || [dict get $intent currency] ne [dict get $terms currency]} {
             ::ttrek::web::payments::fail 409 "Stripe payment does not match this checkout."
         }
-        if {$cancel && [dict get $intent status] in {requires_payment_method requires_confirmation requires_action requires_capture}} {
+        if {[dict get $intent status] in {requires_payment_method requires_confirmation requires_action requires_capture}} {
             try {
-                set intent [$stripe payment_intents cancel $remote -idempotency_key cancel_$order]
+                set intent [$client payment_intents cancel $remote -idempotency_key cancel_$order]
             } trap {STRIPE HTTP 400} {message options} {
                 # Confirmation can win between retrieval and cancellation.
                 set status [my payment_status $uid $order]
-                if {$status in {succeeded canceled processing}} {return $status}
-                return -options $options $message
+                if {$status in {succeeded canceled}} {return $status}
+                return processing
             }
         }
         if {[dict get $intent status] eq "succeeded"} {
             ::tpersist::db_transaction $db {
                 my Credit $row $intent
-                if {[dict exists $terms setup_future_usage]} {my SyncIntentCard $account [dict get $account customer] $intent true}
+                if {[dict exists $terms setup_future_usage]} {my SyncIntentCard $client $account [dict get $account customer] $intent true}
             }
-            return [my SettledStatus $account $row]
+            return [my SettledStatus $client $account $row]
         }
         return [dict get $intent status]
     }
 
     # A document delivery failure must not make a settled storefront order appear unpaid.
-    method SettledStatus {account order} {
+    method SettledStatus {client account order} {
         if {[dict getdef $order invoice_description {}] ne {} && ![dict get $order invoice_issued]} {
             set id [dict get $order id]
             try {
-                my IssueInvoice $account $id [dict get $order remote] [dict get $account customer]
+                my IssueInvoice $client $account $id [dict get $order remote] [dict get $account customer]
             } on error {message options} {
                 puts stderr "ttrek-web-payments: invoice pending for $id ([dict get $options -errorcode])"
             }
@@ -308,14 +362,22 @@ oo::define ::ttrek::web::payments::Service {
         return succeeded
     }
 
+    method cancel_subscription {uid subscription mode} {
+        dict filter [my cancel $uid $subscription $mode] key status cancel_at_period_end
+    }
+
     # Apply only an enabled cancellation mode to a subscription owned by this customer.
     method cancel {uid subscription mode} {
+        my Payment cancel_subscription CancelSubscription $uid $subscription $mode
+    }
+
+    method CancelSubscription {client uid subscription mode} {
         set permission [expr {$mode eq "keep" ? "period_end" : $mode}]
         if {$permission ni [dict get $config cancellation_modes]} {::ttrek::web::payments::fail 403 "Cancellation mode unavailable."}
         set account [my Account $uid]
         set customer [dict getdef $account customer ""]
         if {$customer eq ""} {::ttrek::web::payments::fail 404 "Subscription not found."}
-        set item [$stripe subscriptions retrieve $subscription]
+        set item [$client subscriptions retrieve $subscription]
         if {[dict get $item customer] ne $customer} {::ttrek::web::payments::fail 404 "Subscription not found."}
         if {$mode eq "keep"} {
             set end [::ttrek::web::payments::subscription_end $item]
@@ -325,9 +387,9 @@ oo::define ::ttrek::web::payments::Service {
             }
             if {[dict getdef $item cancel_at_period_end 0]} {
                 try {
-                    set item [$stripe subscriptions update $subscription -params {cancel_at_period_end false}]
+                    set item [$client subscriptions update $subscription -params {cancel_at_period_end false}]
                 } trap {STRIPE HTTP 400} {message options} {
-                    set current [$stripe subscriptions retrieve $subscription]
+                    set current [$client subscriptions retrieve $subscription]
                     if {[dict get $current status] in {canceled incomplete_expired}} {
                         ::ttrek::web::payments::fail 409 "This subscription has ended. Open Billing to choose a new plan."
                     }
@@ -335,15 +397,15 @@ oo::define ::ttrek::web::payments::Service {
                 }
             }
         } elseif {[dict get $item status] ne "canceled"} {
-            set change [my ChangeForCancel $item]
-            if {$change ne {}} {my ReleaseSchedule [dict get $item schedule] $change}
+            set change [my ChangeForCancel $client $item]
+            if {$change ne {}} {my ReleaseSchedule $client [dict get $item schedule] $change}
             if {$mode eq "immediate"} {
-                set item [$stripe subscriptions cancel $subscription]
+                set item [$client subscriptions cancel $subscription]
             } elseif {![dict getdef $item cancel_at_period_end 0]} {
-                set item [$stripe subscriptions update $subscription -params {cancel_at_period_end true}]
+                set item [$client subscriptions update $subscription -params {cancel_at_period_end true}]
             }
         }
-        my SaveSummary $account subscriptions $item
+        my SaveSummary $client $account subscriptions $item
         return $item
     }
 }

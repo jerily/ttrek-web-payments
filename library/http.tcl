@@ -25,7 +25,7 @@ proc ::ttrek::web::payments::prepare_templates {{settings {}}} {
     set validate [dict getdef $settings validate_templates true]
     if {![string is boolean -strict $validate]} {error "validate_templates must be a boolean"}
     set available [::ttrek::web::core::widget_templates]
-    foreach name {layout-page.html.jinja assets.html.jinja billing.html.jinja checkout.html.jinja} {
+    foreach name {layout-page.html.jinja assets.html.jinja billing.html.jinja checkout.html.jinja processing.html.jinja} {
         dict set available $name [::ttrek::web::core::read_text [file join $root templates $name]]
     }
     set available [dict merge $available [dict getdef $settings templates {}]]
@@ -54,7 +54,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
     set scheduled [dict getdef $summary scheduled {}]
     set switches [dict getdef $summary switches {}]
     set offers {}
-    set labels {subscriptions subscriptions invoices invoices payment_intents payments charges charges payment_methods payment_methods}
+    set labels {payment_failures payment_failures subscriptions subscriptions invoices invoices payment_intents payments charges charges payment_methods payment_methods}
     if {!$historyOnly} {
         set catalog [{*}$payments catalog]
         set reload [::ttrek::web::payments::reload_form $prefix $summary $catalog]
@@ -81,6 +81,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
         set rows {}
         set refundRows {}
         foreach row [dict get $data rows] {
+            if {$resource in {charges payment_intents} && [dict getdef $row status {}] in {failed requires_payment_method}} {continue}
             if {$resource eq "subscriptions"} {
                 set end [dict get $row end_at]
                 dict set row can_keep [expr {[dict get $row ending] && $end ne {} && $end > [clock seconds]}]
@@ -100,7 +101,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
             }
             lappend rows [list M $fields]
         }
-        if {![llength $rows] && !($resource eq "subscriptions" && [llength $groupNotices])} {continue}
+        if {![llength $rows] && [dict get $data next] eq {} && !($resource eq "subscriptions" && [llength $groupNotices])} {continue}
         lappend sections [list M [dict create label_key [list S $name] resource [list S $resource] rows [list L $rows] \
             next [list S [dict get $data next]] cached [list BOOL [dict getdef $data offline 0]]]]
         if {[llength $refundRows]} {
@@ -130,7 +131,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
         sections [list L $sections] offers [list L $offers] packs [list L $packs] cards [list L $cards] \
         reload_action [list S [dict get $reload action]] automatic [list BOOL [dict get $summary automatic]] enabled [list BOOL $enabled] \
         agreement [list S $settings] notice [list S [::ttrek::web::i18n::display_message ttrek-web-payments $context [dict get $summary notice]]] \
-        recover [list BOOL [dict get $summary recover]] \
+        recover [list BOOL [dict get $summary recover]] reload_id [list S [dict getdef $summary reload_id {}]] \
         key [list S [dict get $summary publishable_key]]]
     dict set view switch_mode [list S [dict get $summary switch_mode]]
     return $view
@@ -141,6 +142,7 @@ oo::define ::ttrek::web::payments::Service {
     method page {view fields uid {request {}} {requestContext {}}} {
         set name ${view}.html.jinja
         set pagePrefix [lindex [dict get $fields prefix] 1]
+        if {$view eq "checkout"} {dict set fields processing_url [list S "$prefix/processing/[lindex [dict get $fields id] 1]"]}
         set assets [dict get $config assets_url]
         if {$assets eq {}} {set assets $pagePrefix/assets}
         set grants [::ttrek::web::user::permissions [dict get $users -store] $uid]
@@ -217,6 +219,19 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     method BillingPage {uid csrf request context {historyOnly false} {pages {}}} {
+        set query [dict getdef $request queryStringParameters {}]
+        if {[dict getdef $request queryString {}] ne {}} {
+            set query [::ttrek::web::core::form [dict create headers {content-type application/x-www-form-urlencoded} body [dict get $request queryString]] 4096]
+        }
+        if {[dict getdef $query after {}] ne {}} {
+            set account [my Account $uid]
+            set section [dict getdef $query section {}]
+            if {$section ni [my BillingResources]} {::ttrek::web::payments::fail 400 "Invalid billing history section."}
+            foreach resource [my BillingResources] {
+                set cursor [expr {$resource eq $section ? [dict get $query after] : {}}]
+                dict set pages $resource [my CachedPage $account $resource $cursor]
+            }
+        }
         set payments [my PagePayments $uid $pages]
         set fields [::ttrek::web::payments::billing_fields $payments $prefix $csrf $context $historyOnly [dict get $config billing_show_plans]]
         my page billing $fields $uid $request $context
@@ -226,7 +241,7 @@ oo::define ::ttrek::web::payments::Service {
     method handle {action request context path} {
         if {$action eq "asset"} {
             set file [dict get $path file]
-            set types {checkout.js application/javascript billing.css text/css}
+            set types {checkout.js application/javascript progress.js application/javascript updates.js application/javascript billing.css text/css}
             if {![dict exists $types $file]} {::ttrek::web::payments::fail 404 "Asset not found."}
             return [::ttrek::web::core::response 200 [::ttrek::web::core::read_text [file join $::ttrek::web::payments::root assets $file]] [dict get $types $file]]
         }
@@ -244,6 +259,19 @@ oo::define ::ttrek::web::payments::Service {
         if {$user eq {}} {::ttrek::web::payments::fail 401 "Sign in to access billing."}
         set uid [dict get $user id]
         if {[dict get $request method] eq "GET"} {
+            if {$action eq "processing"} {
+                set id [dict get $path id]
+                set state [my payment_status $uid $id]
+                if {[::ttrek::web::core::header $request accept] eq "application/json"} {
+                    set response [::ttrek::web::core::response 200 [::tjson::typed_to_json [::ttrek::web::payments::strings [list status $state]]] application/json]
+                    dict set response headers cache-control {private, no-store}
+                } else {
+                    set fields [dict create title {S Checkout} prefix [list S $prefix] status [list S $state] id [list S $id]]
+                    set response [my page processing $fields $uid $request $context]
+                }
+                dict set response headers referrer-policy no-referrer
+                return $response
+            }
             set csrf [::ttrek::web::user::csrf $users issue $request $context {}]
             switch -- $action {
                 billing_history {return [my BillingPage $uid $csrf $request $context true]}
@@ -261,16 +289,15 @@ oo::define ::ttrek::web::payments::Service {
         if {![::ttrek::web::user::csrf $users verify $request $context [dict getdef $form csrf ""]]} {
             ::ttrek::web::payments::fail 403 "Invalid CSRF token."
         }
-        set operation [expr {$action eq "refresh_history" ? "refresh" : $action}]
-        ::ttrek::web::user::validate_form $request $form [dict get $operations $operation]
+        set schema [expr {$action eq "pay_invoice" ? "document" : $action}]
+        ::ttrek::web::user::validate_form $request $form [dict get $operations $schema]
         switch -- $action {
-            refresh - refresh_history {
-                set historyOnly [expr {$action eq "refresh_history" || [dict get $config billing_history_layout] eq "invoices_only"}]
-                set pages [my RefreshBilling $uid $request $historyOnly]
-                return [my BillingPage $uid [dict get $form csrf] $request $context $historyOnly $pages]
+            pay_invoice {
+                set flow [my pay_invoice $uid [dict get $form record]]
+                return [::ttrek::web::payments::redirect "$prefix/orders/[dict get $flow id]"]
             }
             document {
-                set url [my OpenDocument [my Account $uid] [dict get $form record]]
+                set url [my open_document $uid [dict get $form record]]
                 set response [::ttrek::web::payments::redirect $url]
                 dict set response headers cache-control {private, no-store}
                 dict set response headers referrer-policy no-referrer

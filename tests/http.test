@@ -30,7 +30,17 @@ proc browse {method path {data {}}} {
     $::router dispatch [dict create method $method path $path headers $headers body [::stripe::form $data]] {addr 127.0.0.1}
 }
 
-proc refresh_billing {} {browse POST /billing/refresh [list csrf $::csrf]}
+# Import the provider fixture's pre-existing records, as a trusted maintenance job can.
+proc seed_billing_history {} {
+    global service uid
+    set ns [info object namespace $service]
+    set account [namespace eval $ns [list my Account $uid]]
+    namespace eval $ns [list my UpdateGroups $account [$service catalog]]
+    foreach resource [namespace eval $ns {my BillingResources}] {
+        if {$resource ne "payment_failures"} {$service history $uid $resource}
+    }
+    browse GET /billing
+}
 
 # Tear down the isolated router, service and borrowed encryption handles.
 proc stop_http {} {
@@ -58,7 +68,7 @@ test http-1 {billing, save and checkout pages render before creating any Stripe 
 test billing-hide-plans {hiding recurring offers preserves one-time offers and direct plan checkout} -setup {
     start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {billing_show_plans {BOOL false}}}]
 } -body {
-    set body [dict get [refresh_billing] body]
+    set body [dict get [seed_billing_history] body]
     list [string match {*/checkout/monthly*} $body] [string match {*/checkout/annual*} $body] \
         [string match {*/checkout/credits-100*} $body] [dict get [browse GET /billing/checkout/monthly] statusCode]
 } -cleanup stop_http -result {0 0 1 200}
@@ -72,7 +82,7 @@ test billing-catalog-refresh {a Stripe-backed catalog and grouped checkout use s
     set cold [browse GET /billing]
     set coldGroup [::ttrek::web::payments::read_group $service $uid group_status membership]
     set quiet [expr {$before == [$stripe call_count]}]
-    set synced [refresh_billing]
+    set synced [seed_billing_history]
     set after [$stripe call_count]
     set billing [browse GET /billing]
     set checkout [browse GET /billing/checkout/monthly]
@@ -119,19 +129,16 @@ foreach {profile settings liveCounts} {
             set before [$stripe call_count]
             set initial [$mount dispatch $request {}]
             set denied [$mount dispatch [dict replace $refresh body csrf=invalid] {}]
-            if {![string match {*action="/billing/refresh"*} [dict get $initial body]] || [dict get $denied statusCode] != 403 ||
+            if {[string match {*action="/billing/refresh"*} [dict get $initial body]] || [dict get $denied statusCode] ni {404 405} ||
                 $before != [$stripe call_count]} {error "Billing GET or invalid refresh contacted Stripe"}
         }
+        seed_billing_history
         foreach live {1 0} {
             if {!$live} {$stripe behavior offline}
             foreach mount [list $router $historyRouter] {
                 set before [$stripe call_count]
-                if {$live} {
-                    set response [$mount dispatch $refresh {addr 127.0.0.1}]
-                } else {
-                    set response [$mount dispatch $request {addr 127.0.0.1}]
-                    if {$before != [$stripe call_count]} {error "Cached Billing GET contacted Stripe"}
-                }
+                set response [$mount dispatch $request {addr 127.0.0.1}]
+                if {$before != [$stripe call_count]} {error "Billing GET contacted Stripe"}
                 set body [dict get $response body]
                 if {[dict get $response statusCode] != 200 || [dict get $response headers cache-control] ne {private, no-store}} {
                     error "Expected a private Billing page"
@@ -159,7 +166,7 @@ foreach {profile settings liveCounts} {
             }
         }
         set counts
-    } -cleanup {$historyRouter destroy; stop_http} -result [list $liveCounts $liveCounts {0 0 0 0} {0 0 0 0}]
+    } -cleanup {$historyRouter destroy; stop_http} -result [lrepeat 4 {0 0 0 0}]
 }
 
 test saved-invoice {a locally issued invoice opens on demand and a different buyer cannot resolve it} -setup start_http -body {
@@ -167,7 +174,7 @@ test saved-invoice {a locally issued invoice opens on demand and a different buy
     $service submit $uid $order
     set pi [dict get [lindex [dict get [$service history $uid payment_intents] rows] 0] id]
     $stripe put payment_intents [dict replace [$stripe get payment_intents $pi] status succeeded amount_received 1200]
-    $service payment_status $uid $order
+    $service webhook {*}[delivery [$stripe get payment_intents $pi]]
     set before [$stripe call_count]
     set html [dict get [browse GET /billing] body]
     regexp {name="record" value="(bill_[a-zA-Z0-9]+)"} $html -> record
@@ -521,7 +528,7 @@ foreach layout {hidden separate} {
         $stripe put payment_intents [dict create id pi_settled status succeeded customer cus_refunds amount 2500 currency usd latest_charge $charge]
     } -body {
         foreach live {true false} {
-            if {$live} {set page [refresh_billing]} else {set page [browse GET /billing]}
+            if {$live} {set page [seed_billing_history]} else {set page [browse GET /billing]}
             set html [dict get $page body]
             set sections [lmap {attr name} [regexp -all -inline {data-resource="([a-z_]+)"} $html] {set name}]
             if {$layout eq "hidden"} {
@@ -594,6 +601,7 @@ test webhook-scope {only a verified webhook can project its bound event, includi
     }
     interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
         [list ::ttrek::web::payments::read_account $service $uid]
+    set before [$stripe call_count]
     set cards [$child eval {payments saved_cards}]
     set saved [lindex $cards 0]
     set summary [$child eval {payments billing_summary history_only}]

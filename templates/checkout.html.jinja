@@ -10,7 +10,7 @@
   <form id="checkout" data-payment-fields-could-not-load="{{ widget("payments_ui:payment_fields_could_not_load") }}" data-stripe-could-not-load-refresh-to-try-again="{{ widget("payments_ui:stripe_could_not_load_refresh_to_try_again") }}" data-payment-could-not-be-confirmed-try-again="{{ widget("payments_ui:payment_could_not_be_confirmed_try_again") }}" method="post" action="{{ prefix }}/submit" data-mode="{{ mode }}" data-amount="{{ amount }}"
         {% if setup_future_usage %}data-setup-future-usage="{{ setup_future_usage }}"{% endif %}
         data-allowed-payment-methods="{{ allowed_payment_methods }}"
-        data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return">
+        data-link-wallet="{{ link_wallet }}" data-currency="{{ currency }}" data-key="{{ key }}" data-return="{{ prefix }}/return" data-processing="{{ processing_url }}">
     <input type="hidden" name="order" value="{{ id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if saved_cards %}

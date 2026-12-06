@@ -1,6 +1,6 @@
 oo::define ::ttrek::web::payments::Service {
     # A subscription created elsewhere can carry the group on any of its prices.
-    method InGroup {subscription group} {
+    method InGroup {client subscription group} {
         if {[dict getdef $subscription metadata subscription_group {}] eq $group} {return 1}
         set items [dict getdef $subscription items {}]
         while {1} {
@@ -14,13 +14,13 @@ oo::define ::ttrek::web::payments::Service {
                 }
             }
             if {![dict getdef $items has_more 0]} {return 0}
-            set items [$stripe subscription_items list -params [list subscription [dict get $subscription id] \
+            set items [$client subscription_items list -params [list subscription [dict get $subscription id] \
                 limit 100 starting_after [dict get [lindex [dict get $items data] end] id]]]
         }
     }
 
     # Read the durable claim before paging Stripe. A later release compares its original order ID.
-    method GroupState {account group} {
+    method GroupState {client account group} {
         set owner [dict get $account id]
         set claim [lindex [my Select wp_subscription_groups id {account=:account AND group_key=:group} \
             [dict create account $owner group $group]] 0]
@@ -37,7 +37,7 @@ oo::define ::ttrek::web::payments::Service {
         set terminal 0
         set matches 0
         while {1} {
-            set page [$stripe subscriptions list -params $params]
+            set page [$client subscriptions list -params $params]
             foreach sub [dict get $page data] {
                 if {[dict get $sub customer] ne $customer} {error "Stripe customer mismatch"}
                 set mine [expr {$order ne {} && ([dict getdef $sub metadata web_payments_order {}] eq $order ||
@@ -48,7 +48,7 @@ oo::define ::ttrek::web::payments::Service {
                     if {$mine} {set terminal 1}
                     continue
                 }
-                if {!$mine && ![my InGroup $sub $group]} {continue}
+                if {!$mine && ![my InGroup $client $sub $group]} {continue}
                 dict set state subscription $sub
                 incr matches
                 dict set state state occupied
@@ -89,8 +89,12 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     method BillingGroup {account group} {
+        my Payment sync_subscription_group SyncBillingGroup $account $group
+    }
+
+    method SyncBillingGroup {client account group} {
         try {
-            set state [my GroupState $account $group]
+            set state [my GroupState $client $account $group]
         } trap STRIPE {} {return [dict create state unavailable]}
         if {[dict get $state state] eq "pending"} {dict set state checkout_url $prefix/orders/[dict get $state claim]}
         return $state

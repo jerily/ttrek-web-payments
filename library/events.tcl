@@ -28,12 +28,12 @@ oo::define ::ttrek::web::payments::Service {
     }
 
     # Refresh the currently attached card even if its attachment webhook was missed.
-    method SyncIntentCard {account customer intent {fresh false}} {
-        set card [my IntentCard $customer $intent $fresh]
-        if {$card ne {}} {my SaveSummary $account payment_methods $card}
+    method SyncIntentCard {client account customer intent {fresh false}} {
+        set card [my IntentCard $client $customer $intent $fresh]
+        if {$card ne {}} {my SaveSummary $client $account payment_methods $card}
     }
 
-    method IntentCard {customer intent {fresh false}} {
+    method IntentCard {client customer intent {fresh false}} {
         set method [dict getdef $intent payment_method ""]
         if {$method eq ""} {return}
         set card $method
@@ -41,7 +41,7 @@ oo::define ::ttrek::web::payments::Service {
         # A webhook snapshot may predate a detachment. Only trust an expansion from a fresh retrieval.
         if {!$fresh || ![dict exists $card id]} {
             try {
-                set card [$stripe customers retrieve_payment_method $customer $method]
+                set card [$client customers retrieve_payment_method $customer $method]
             } trap {STRIPE HTTP 404} {} {return}
         }
         if {[dict get $card id] eq $method && [dict getdef $card customer ""] eq $customer && [dict get $card type] eq "card"} {
@@ -59,6 +59,36 @@ oo::define ::ttrek::web::payments::Service {
             ::ttrek::web::payments::fail 400 "Invalid Stripe event envelope."
         }
         if {[dict get $event livemode] != $live} {::ttrek::web::payments::fail 400 "Wrong Stripe mode."}
+        # Execute the listener with the existing webhook grant. Its arguments and client stay in the host.
+        set child [interp create -safe]
+        set recorded 0
+        try {
+            set backend [namespace code [list my AcceptDelivery [info level] $event]]
+            interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments $prefix {expr true} webhook $backend
+            $child eval [list set event [dict filter $event key id type created livemode]]
+            interp limit $child command -value 10000
+            interp limit $child time -seconds [expr {[clock seconds] + 30}]
+            if {$webhookHandler eq "payments record_event"} {
+                $child eval $webhookHandler
+            } else {
+                ::tpersist::db_transaction $db {
+                    set code [catch {$child eval $webhookHandler} message options]
+                    if {$code == 1} {return -options $options $message}
+                    if {$code != 0 || !$recorded} {error "Webhook listener did not record the event."}
+                }
+            }
+        } finally {interp delete $child}
+    }
+
+    method AcceptDelivery {frame event} {
+        upvar #$frame recorded recorded
+        if {!$recorded} {
+            my RecordDelivery $stripe $event
+            set recorded 1
+        }
+    }
+
+    method RecordDelivery {client event} {
         set object [dict get $event data object]
         set type [dict get $event type]
         set name [dict getdef $object object ""]
@@ -69,7 +99,7 @@ oo::define ::ttrek::web::payments::Service {
             if {$charge eq {}} {return}
             set id $charge
             if {[dict exists $charge id]} {set id [dict get $charge id]}
-            set object [$stripe charges retrieve $id -params {{expand[]} refunds}]
+            set object [$client charges retrieve $id -params {{expand[]} refunds}]
             if {[dict get $object id] ne $id} {error "Stripe refund charge mismatch"}
             set name charge
         }
@@ -96,49 +126,38 @@ oo::define ::ttrek::web::payments::Service {
             set resources {subscription subscriptions invoice invoices payment_intent payment_intents charge charges payment_method payment_methods}
             if {[dict exists $resources $name]} {
                 set resource [dict get $resources $name]
-                lappend records [list $resource $object [lindex [my PrepareSummary $resource $object] 0]]
+                set summary [lindex [my PrepareSummary $client $resource $object] 0]
+                if {$type eq "payment_intent.payment_failed"} {dict set summary failed_attempt [dict get $event id]}
+                lappend records [list $resource $object $summary]
             }
             if {$name eq "charge" && ($type eq "charge.refunded" || [string match "refund.*" $type])} {
                 set pi [dict getdef $object payment_intent {}]
                 if {$pi ne {}} {
-                    set intent [$stripe payment_intents retrieve $pi -params {{expand[]} latest_charge.refunds}]
+                    set intent [$client payment_intents retrieve $pi -params {{expand[]} latest_charge.refunds}]
                     if {[dict get $intent id] ne $pi || [dict get $intent customer] ne $customer} {error "Stripe refund payment mismatch"}
-                    lappend records [list payment_intents $intent [lindex [my PrepareSummary payment_intents $intent] 0]]
+                    lappend records [list payment_intents $intent [lindex [my PrepareSummary $client payment_intents $intent] 0]]
                 }
             }
             if {$type in {payment_intent.succeeded setup_intent.succeeded}} {
                 set order [lindex [my Select wp_orders {kind,quote} {id=:id AND account=:owner} \
                     [list id [dict getdef $object metadata web_payments_order {}] owner [dict get $account id]]] 0]
                 if {$order ne {} && ([dict get $order kind] eq "setup" || [dict exists $order quote setup_future_usage])} {
-                    set card [my IntentCard $customer $object]
+                    set card [my IntentCard $client $customer $object]
                     if {$card ne {}} {lappend records [list payment_methods $card [::ttrek::web::payments::summary payment_methods $card]]}
                 }
             }
         }
         my RunWebhook $account $event $type $name $object $records
+        if {$name eq "subscription" || ($type in {payment_method.attached setup_intent.succeeded payment_intent.succeeded} &&
+            ![dict exists [my StoredGroups $account] groups])} {my UpdateGroups [my OpenAccount $account] [my StoredCatalog]}
         if {$type eq "payment_intent.succeeded" && $name eq "payment_intent"} {
-            my IssueInvoice $account [dict getdef $object metadata web_payments_order {}] [dict get $object id] $customer
+            my IssueInvoice $client $account [dict getdef $object metadata web_payments_order {}] [dict get $object id] $customer
         }
     }
 
     # The verified delivery is captured in the alias. Listener code cannot replace it or retain the grant.
     method RunWebhook {account event type name object records} {
-        set backend [namespace code [list my ApplyEvent $account $event $type $name $object $records]]
-        set child [interp create -safe]
-        try {
-            interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments $prefix {expr true} webhook $backend
-            interp limit $child command -value 10000
-            interp limit $child time -seconds [expr {[clock seconds] + 30}]
-            $child eval [list set event [dict filter $event key id type created livemode]]
-            ::tpersist::db_transaction $db {
-                set code [catch {$child eval $webhookHandler} message options]
-                if {$code == 1} {return -options $options $message}
-                if {$code != 0} {error "Webhook listener exited unexpectedly."}
-                if {[my Select wp_events id {external_id=:event} [list event [dict get $event id]]] eq {}} {
-                    error "Webhook listener did not record the event."
-                }
-            }
-        } finally {interp delete $child}
+        my ApplyEvent $account $event $type $name $object $records
     }
 
     # Local-only effect of payments record_event. The event receipt commits with its projections.
@@ -158,6 +177,30 @@ oo::define ::ttrek::web::payments::Service {
             }
             set order [lindex [my Select wp_orders {*} {id=:order AND account=:account} \
                 [dict filter $params key order account]] 0]
+            if {$type eq "invoice.payment_failed" && $name eq "invoice"} {
+                my StoreSummary $account invoice_attempts $object [dict get $event id] [dict get $event created]
+            }
+            if {($type eq "invoice.payment_failed" && $name eq "invoice" &&
+                 [dict getdef $event request id {}] eq {} && [dict getdef $object attempt_count 0] > 0 &&
+                 [dict getdef $object collection_method {}] eq "charge_automatically" &&
+                 [dict getdef $object billing_reason {}] in {subscription_cycle subscription_threshold automatic_pending_invoice_item_invoice}) ||
+                ($type eq "payment_intent.payment_failed" && $name eq "payment_intent" && [dict getdef $order kind {}] eq "reload" &&
+                 ![dict getdef $order quote buyer_confirmation 0])} {
+                set failureId [dict get $object id]
+                if {$name eq "invoice"} {
+                    # Manual retries after the first attempt do not advance Stripe's retry schedule.
+                    append failureId / [dict get $object attempt_count]
+                    my StoreSummary $account failed_invoices $object [dict get $event id] [dict get $event created]
+                }
+                set amount [dict getdef $object amount_due [dict getdef $object amount 0]]
+                set at [dict get $event created]
+                set failure [dict create label [dict getdef $object number [dict get $object id]] status payment_failed \
+                    created [::ttrek::web::payments::day $at] detail [::ttrek::web::payments::money $amount [dict get $object currency]]]
+                set tag [my Tag payment_failures $failureId]
+                if {![llength [my Select wp_billing id {resource='payment_failures' AND external_id=:tag} [list tag $tag]]]} {
+                    my StoreSummary $account payment_failures [dict create id $failureId created $at] $failure $at
+                }
+            }
             if {$order eq {}} {return}
             set kind [dict get $order kind]
             if {$name eq "payment_intent" && $kind in {reload payment}} {
@@ -177,19 +220,32 @@ oo::define ::ttrek::web::payments::Service {
         }
     }
 
+    method confirm_reload {uid} {
+        set account [my Account $uid]
+        set step [my recover $uid]
+        return [dict merge $step [dict create id [dict get $account reload_id] publishable_key [dict get $config stripe_publishable_key]]]
+    }
+
     # Return the original off-session intent for its owner to complete bank authentication.
     method recover {uid} {
+        my Payment confirm_reload ConfirmReload $uid
+    }
+
+    method ConfirmReload {client uid} {
         set account [my Account $uid]
         set id [dict get $account reload_id]
-        set row [lindex [my Select wp_orders {remote} {id=:id AND account=:account AND status='action_required'} \
+        set row [lindex [my Select wp_orders {remote,quote} {id=:id AND account=:account AND status='action_required'} \
             [dict create id $id account [dict get $account id]]] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "No reload requires confirmation."}
-        set pi [$stripe payment_intents retrieve [dict get $row remote]]
+        set pi [$client payment_intents retrieve [dict get $row remote]]
         if {[dict get $pi customer] ne [dict get $account customer]} {::ttrek::web::payments::fail 404 "Payment not found."}
         if {[dict get $pi status] ne "requires_action"} {
             my ReloadResponse [dict create id $id] $pi
             return [dict create mode complete]
         }
+        set terms [dict get $row quote]
+        dict set terms buyer_confirmation 1
+        my Update wp_orders {quote :terms} {id=:id AND account=:owner} [list id $id owner [dict get $account id] terms $terms]
         return [dict create mode action client_secret [dict get $pi client_secret]]
     }
 }
