@@ -71,9 +71,9 @@
           <strong>{{ row.label }}</strong>
           {% if row.status %}<span class="billing-status" data-status="{{ row.status }}">{{ row.status | replace("_", " ") }}</span>{% endif %}
         </div>
-        {% if row.created %}<time class="billing-date" datetime="{{ row.created }}">{{ row.created }}</time>{% endif %}
+        {% if row.created and section.resource != "payment_methods" %}<time class="billing-date" datetime="{{ row.created }}">{{ row.created }}</time>{% endif %}
         {% if row.detail %}<span class="billing-detail">{{ row.detail }}</span>{% endif %}
-        {% if not history_only and section.resource == "payment_methods" and row.type == "card" and row.allow_redisplay == "always" and row.saved_card %}
+        {% if row.can_edit_expiry %}
         <details class="billing-actions">
           <summary>{{ widget("payments_ui:edit_expiration") }}</summary>
           <form method="post" action="{{ prefix }}/card-expiry">

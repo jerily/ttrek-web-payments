@@ -76,6 +76,7 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
         }
     }
     set sections {}
+    lassign [clock format [clock seconds] -gmt 1 -format {%Y %N}] currentYear currentMonth
     dict for {resource data} [dict get $summary sections] {
         set name [dict get $labels $resource]
         set rows {}
@@ -87,6 +88,14 @@ proc ::ttrek::web::payments::billing_fields {payments prefix csrf context histor
                 dict set row can_keep [expr {[dict get $row ending] && $end ne {} && $end > [clock seconds]}]
             }
             set fields [lindex [::ttrek::web::payments::strings $row] 1]
+            if {$resource eq "payment_methods"} {
+                dict set fields can_edit_expiry [list BOOL [expr {
+                    !$historyOnly && [dict getdef $row type {}] eq "card" &&
+                    [dict getdef $row allow_redisplay {}] eq "always" && [dict getdef $row saved_card {}] ne {} &&
+                    [dict getdef $row exp_year {}] eq $currentYear &&
+                    [string trimleft [dict getdef $row exp_month {}] 0] eq $currentMonth
+                }]]
+            }
             if {$resource eq "charges"} {
                 foreach refund [dict getdef $row refunds {}] {
                     dict set refund label [dict get $row label]

@@ -40,9 +40,9 @@ oo::class create TestStripe {
     method existing {id} {dict set objects customers $id [dict create id $id livemode 0 metadata {}]}
 
     # Add a saved card for a known test customer.
-    method card {customer id {allow always}} {
+    method card {customer id {allow always} {month 2} {year 2032}} {
         dict set objects payment_methods $id [dict create id $id object payment_method type card customer $customer allow_redisplay $allow \
-            card {brand visa last4 4242 exp_month 2 exp_year 2032}]
+            card [dict create brand visa last4 4242 exp_month $month exp_year $year]]
     }
 
     # Resolve Stripe resource calls with explicit ownership, repeated creates and recoverable failures.
