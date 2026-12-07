@@ -139,8 +139,11 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
                     if {[llength $args]} {throw {TTREK DATA 422} "Expected setup_checkout without arguments."}
                 }
                 order_checkout {
-                    lassign $args amount currency
-                    if {[llength $args] != 2 || ![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
+                    lassign $args amount currency hold
+                    if {[llength $args] == 3 && (![string is integer -strict $hold] || $hold < 1 || $hold > 82800)} {
+                        throw {TTREK DATA 422} "Choose a checkout hold of 1 to 82800 seconds."
+                    }
+                    if {[llength $args] ni {2 3} || ![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
                         throw {TTREK DATA 422} "Expected a positive minor-unit amount and a lowercase currency."
                     }
                 }
@@ -198,4 +201,4 @@ proc ::ttrek::web::payments::safe_interp_payments {prefix available allowed back
     }
 }
 
-package provide ttrek-web-payments::handler 1.6
+package provide ttrek-web-payments::handler 1.7

@@ -111,6 +111,13 @@ test checkout-legacy-methods {an already submitted unbound checkout retains its 
     dict exists [$stripe create_params $id] {allowed_payment_method_types[]}
 } -cleanup stop -result 0
 
+test checkout-hold {an expired stock hold cannot initiate a charge and can still be closed} -setup start -body {
+    set id [dict get [$service order_checkout $uid 500 usd 1800] id]
+    update_fixture_order $id [dict create created_at [expr {[clock seconds]-1800}]]
+    catch {$service submit $uid $id} msg opts
+    list [dict get $opts -errorcode] [$stripe count payment_intents create] [$service close_checkout $uid $id]
+} -cleanup stop -result {{WEB PAYMENTS 409} 0 canceled}
+
 test checkout-close-unused {closing an unused order is buyer-scoped, permanent and repeatable} -setup start -body {
     set order [dict get [$service order_checkout $uid 500 usd] id]
     catch {$service close_checkout other $order} msg foreign

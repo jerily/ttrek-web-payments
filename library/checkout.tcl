@@ -26,11 +26,18 @@ oo::define ::ttrek::web::payments::Service {
     method setup_checkout {uid} {my checkout $uid}
 
     # The application computes the total and freezes its order in the same transaction.
-    method order_checkout {uid amount currency} {
+    method order_checkout {uid amount currency {hold_seconds {}}} {
         if {![regexp {^[1-9][0-9]{0,7}$} $amount] || ![regexp {^[a-z]{3}$} $currency]} {
             error "expected a positive minor-unit amount and a lowercase currency"
         }
-        return [my NewCheckout $uid payment {} "Order payment" [dict create amount $amount currency $currency credits 0]]
+        set terms [dict create amount $amount currency $currency credits 0]
+        if {$hold_seconds ne {}} {
+            if {![string is integer -strict $hold_seconds] || $hold_seconds < 1 || $hold_seconds > 82800} {
+                ::ttrek::web::payments::fail 422 "Choose a checkout hold of 1 to 82800 seconds."
+            }
+            dict set terms hold_seconds $hold_seconds
+        }
+        return [my NewCheckout $uid payment {} "Order payment" $terms]
     }
 
     method NewCheckout {uid kind offerKey title terms} {
@@ -199,7 +206,8 @@ oo::define ::ttrek::web::payments::Service {
             return $step
         }
         ::tpersist::db_transaction $db {
-            if {[clock seconds] - [dict get $row created_at] >= 82800} {
+            set lifetime [expr {[dict get $row sent_at] ? 82800 : [dict getdef $terms hold_seconds 82800]}]
+            if {[clock seconds] - [dict get $row created_at] >= $lifetime} {
                 ::ttrek::web::payments::fail 409 "Checkout expired. Review billing before starting another."
             }
             if {$group ne {}} {my ReserveGroup [dict get $account id] $group $order $state}
@@ -263,10 +271,16 @@ oo::define ::ttrek::web::payments::Service {
         if {[my Update wp_orders {status 'canceled'} "$owned AND status='ready' AND sent_at=0 AND remote IS NULL" $params id] ne {}} {
             return canceled
         }
-        set row [lindex [my Select wp_orders {id} $owned $params] 0]
+        set row [lindex [my Select wp_orders {id,sent_at,created_at,quote} $owned $params] 0]
         if {$row eq {}} {::ttrek::web::payments::fail 404 "Checkout not found."}
         # A submission may already have reached the provider before its ID was saved.
         set status [my payment_status $uid $order true]
+        if {$status eq "unbound" && [dict exists $row quote hold_seconds] && [dict get $row sent_at] &&
+            [clock seconds]-[dict get $row created_at] < 82800} {
+            # Replay only an already claimed submission, with its frozen parameters and idempotency key.
+            my submit $uid $order
+            set status [my payment_status $uid $order true]
+        }
         if {$status eq "unbound"} {return processing}
         return $status
     }

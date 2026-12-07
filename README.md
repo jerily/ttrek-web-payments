@@ -199,3 +199,5 @@ Use signed-in, CSRF-protected POST routes for buyer billing actions. Read each r
 | `payments open_document $document_record` | Get the current URL for an available invoice or receipt after the buyer chooses **View**. |
 
 Package routes, workers, and webhook handlers enter the existing `payments` safe-interpreter command for server-side Stripe requests. Native callers bind one operation and its authenticated arguments. The provider client stays in the server callback. The browser confirms through Stripe.js. Billing retains Stripe’s hosted invoice URL in its encrypted record. **Pay now** uses the invoice’s existing PaymentIntent for browser confirmation.
+
+For a stocked order, `payments order_checkout $amount $currency $hold_seconds` limits how long the buyer can start payment. Omit the last argument for the standard checkout lifetime. A previously submitted payment can still be reconciled after its hold expires.
