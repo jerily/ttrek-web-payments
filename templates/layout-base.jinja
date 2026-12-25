@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}{% if view == "checkout" %} · {{ brand }}{% endif %}</title>
+  {% include "page-assets.jinja" %}
+</head>
+<body class="web-payments-page"><main>{% block content %}{% endblock %}</main><footer>{% include "i18n-edit.jinja" %}</footer>
+</body>
+</html>

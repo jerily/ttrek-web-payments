@@ -1,0 +1,4 @@
+<link rel="stylesheet" href="{{ ttrek_cdn['ttrek-web-payments/assets/billing.css'] or assets ~ '/billing.css' }}">
+{% if view == "checkout" or recover %}
+<script defer src="{{ ttrek_cdn['ttrek-web-payments/assets/checkout.js'] or assets ~ '/checkout.js' }}" data-stripe-module="{{ stripe_module }}"></script>
+{% endif %}

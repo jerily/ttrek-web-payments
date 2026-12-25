@@ -1,0 +1,329 @@
+{
+  "format": "ttrek-web-app/1",
+  "package": "ttrek-web-payments",
+  "summary": "Manage customer billing and credit reloads.",
+  "assetBundles": ["clipboard", "stripe-js", "lucide-icons"],
+  "safeInterp": {
+    "command": "payments",
+    "target": "::ttrek::web::payments::safe_interp_payments"
+  },
+  "mount": {
+    "native": true,
+    "secretInputs": {
+      "stripe_secret_key": {"required": true},
+      "stripe_webhook_secret": {"required": false},
+      "aead_keyset": {"required": false},
+      "mac_keyset": {"required": false}
+    },
+    "requires": ["ttrek-web-user"],
+    "hooks": {
+      "init": "::ttrek::web::payments::initdb",
+      "unavailable": "::ttrek::web::payments::unavailable",
+      "publicAsset": "::ttrek::web::payments::asset",
+      "browserPolicy": "::ttrek::web::payments::browser_policy",
+      "handler": "::ttrek::web::payments::bind_handler"
+    },
+    "bindings": {"handler": ["openDatabase", "current", "fail", "binding", "attachAccounts"]},
+    "command": "::ttrek::web::payments::mount",
+    "prefix": {
+      "option": "-prefix",
+      "default": "/billing",
+      "allowRoot": false
+    },
+    "docs": "README.md"
+  },
+  "inputs": {
+    "settings.master_template": {"type": "string", "default": "", "summary": "Project master under templates/. Omit to inherit the site layout or clear to use the package layout."},
+    "settings.auto_reload_enabled": {
+      "type": "boolean",
+      "default": false,
+      "summary": "Allow buyers to enroll a credit pack and saved card for automatic reloads."
+    },
+    "settings.request_three_d_secure": {
+      "type": "boolean",
+      "default": false,
+      "summary": "Request a 3D Secure challenge for card purchases, saved card setup and the first subscription invoice. Renewals and automatic reloads use Stripe's automatic checks."
+    },
+    "settings.stripe_document_link_mode": {
+      "type": "string",
+      "default": "hosted_invoice",
+      "summary": "Use hosted_invoice for Stripe invoice pages, receipt for charge receipts, or off to hide document links."
+    },
+    "settings.billing_show_plans": {
+      "type": "boolean",
+      "default": true,
+      "summary": "Show recurring offers in the Billing page catalog."
+    },
+    "settings.billing_history_layout": {
+      "type": "string",
+      "default": "hidden",
+      "summary": "Use separate to show Payments, Charges, and Refunds, hidden to omit them, or invoices_only for an invoice-only Billing page."
+    },
+    "settings.subscription_switch_mode": {
+      "type": "string",
+      "default": "immediate",
+      "summary": "When customers may switch between prices in one subscription group. Use immediate, next_renewal, or disabled."
+    }
+  },
+  "router": {
+    "engine": "tpathexp",
+    "strict": true
+  },
+  "routerMiddleware": [],
+  "placements": [
+    {"route": "billing", "into": ["user/menu.links", "user/account_actions.links"], "labelKey": "payments_ui:billing", "order": 40}
+  ],
+  "routes": [
+    {
+      "id": "billing",
+      "summary": "Billing.",
+      "methods": [
+        "GET"
+      ],
+      "path": "",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "billing"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "billing.slash",
+      "summary": "Billing slash.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "billing_slash"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "checkout",
+      "summary": "Checkout.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/checkout/:offer",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "checkout"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "order",
+      "summary": "Pay a previously reserved order at its frozen amount.",
+      "methods": ["GET"],
+      "path": "/orders/:id",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "order"],
+      "access": {"signedIn": true}
+    },
+    {
+      "id": "setup",
+      "summary": "Setup.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/save-method",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "setup"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "pay_invoice",
+      "summary": "Start on-session checkout for a failed automatic invoice.",
+      "methods": ["POST"],
+      "path": "/pay-invoice",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "pay_invoice"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "api/operations.json#/document"}
+    },
+    {
+      "id": "document",
+      "summary": "Open a saved billing record’s Stripe document.",
+      "methods": ["POST"],
+      "path": "/document",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "document"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "api/operations.json#/document"}
+    },
+    {
+      "id": "processing",
+      "summary": "Display the signed-in buyer’s recorded checkout status.",
+      "methods": ["GET"],
+      "path": "/processing/:id",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "processing"],
+      "access": {"signedIn": true}
+    },
+    {
+      "id": "submit",
+      "summary": "Submit.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/submit",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "submit"
+      ],
+      "access": {
+        "signedIn": true
+      },
+      "operations": {
+        "POST": "api/operations.json#/submit"
+      }
+    },
+    {
+      "id": "switch",
+      "summary": "Change the price on an existing grouped subscription.",
+      "methods": ["POST"],
+      "path": "/switch",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "switch"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "api/operations.json#/switch"}
+    },
+    {
+      "id": "cancel",
+      "summary": "Cancel.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/cancel",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "cancel"
+      ],
+      "access": {
+        "signedIn": true
+      },
+      "operations": {
+        "POST": "api/operations.json#/cancel"
+      }
+    },
+    {
+      "id": "update_card_expiry",
+      "summary": "Update a saved card’s expiration date.",
+      "methods": ["POST"],
+      "path": "/card-expiry",
+      "handler": ["::ttrek::web::payments::dispatch", {"bind": "config"}, "update_card_expiry"],
+      "access": {"signedIn": true},
+      "operations": {"POST": "api/operations.json#/update_card_expiry"}
+    },
+    {
+      "id": "preferences",
+      "summary": "Preferences.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/auto-reload",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "preferences"
+      ],
+      "access": {
+        "signedIn": true
+      },
+      "operations": {
+        "POST": "api/operations.json#/preferences"
+      }
+    },
+    {
+      "id": "webhook",
+      "summary": "Webhook.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/webhook",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "webhook"
+      ]
+    },
+    {
+      "id": "asset",
+      "summary": "Asset.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/assets/:file",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "asset"
+      ]
+    },
+    {
+      "id": "recover",
+      "summary": "Complete payment confirmation.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/reload/confirm",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "recover"
+      ],
+      "operations": {
+        "POST": "api/operations.json#/recover"
+      }
+    },
+    {
+      "id": "return",
+      "summary": "Complete payment confirmation.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/return",
+      "handler": [
+        "::ttrek::web::payments::dispatch",
+        {
+          "bind": "config"
+        },
+        "return"
+      ]
+    }
+  ],
+  "cdn": {"files": ["assets/billing.css", "assets/checkout.js", "assets/progress.js", "assets/updates.js"]}
+}

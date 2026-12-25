@@ -1,0 +1,691 @@
+# Mount the real ttrek-web-user and billing packages with a signed-in SQLite-backed session.
+proc start_http {{settings {}} args} {
+    global keys service stripe router httpDb handles cookie csrf uid auth
+    set ::env(ENV) LOCAL
+    set httpDb [::ttrek::web::user::connect {db_dialect sqlite sqlite_path :memory:}]
+    ::ttrek::web::user::initdb $httpDb {db_dialect sqlite}
+    ::ttrek::web::payments::initdb $httpDb
+    set handles [list [::tink::register_keyset [dict get $keys aead_keyset]] [::tink::register_keyset [dict get $keys mac_keyset]]]
+    set store [::ttrek::web::user::create -connection $httpDb -config [dict create db_dialect sqlite tenant shop \
+        require_https_origin false secure_cookies false require_email_delivery false aws_email_enabled false \
+        aead [lindex $handles 0] mac [lindex $handles 1] email_hash_salt fixtures]]
+    set router [::tpathexp::router]
+    set auth [dict get [::ttrek::web::user::mount $router [dict create options [dict create -store $store -config {origin http://localhost:8080}]]] service]
+    set service [dict get [::ttrek::web::payments::mount $router [dict create options [dict create -store $store -user $auth -secret_config [dict remove $keys aead_keyset mac_keyset] \
+        -config [dict merge [dict create stripe_publishable_key pk_test_fixture catalog_file [file join $::root examples catalog.json]] $settings] {*}$args]]] service]
+    set stripe [TestStripe new]
+    use_fixture $service $stripe
+    set uid [::ttrek::web::payments::new_id user]
+    ::ttrek::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 \
+        email_key [::ttrek::web::user::email_key $store t@example.com] email [::ttrek::web::user::seal $store t@example.com [list email $uid]] \
+        password unused mfa_secret {} last_step -1 revision 0 created_at 1]
+    set token [::ttrek::web::user::new_session $store auth $uid]
+    set cookie [lindex [split [dict get [::ttrek::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
+    set csrf [::ttrek::web::user::csrf_token $auth $token]
+}
+
+# Dispatch an authenticated browser request through the native router.
+proc browse {method path {data {}}} {
+    set headers [dict create cookie $::cookie host localhost:8080 origin http://localhost:8080 content-type application/x-www-form-urlencoded]
+    $::router dispatch [dict create method $method path $path headers $headers body [::stripe::form $data]] {addr 127.0.0.1}
+}
+
+# Import the provider fixture's pre-existing records, as a trusted maintenance job can.
+proc seed_billing_history {} {
+    global service uid
+    set ns [info object namespace $service]
+    set account [namespace eval $ns [list my Account $uid]]
+    namespace eval $ns [list my UpdateGroups $account [$service catalog]]
+    foreach resource [namespace eval $ns {my BillingResources}] {
+        if {$resource ne "payment_failures"} {$service history $uid $resource}
+    }
+    browse GET /billing
+}
+
+# Tear down the isolated router, service and borrowed encryption handles.
+proc stop_http {} {
+    $::router destroy
+    $::service destroy
+    ::tpersist::db_disconnect $::httpDb
+    foreach h $::handles {::tink::unregister_keyset $h}
+}
+
+test http-1 {billing, save and checkout pages render before creating any Stripe object} -setup start_http -body {
+    set billing [browse GET /billing]
+    set purchase [browse GET /billing/checkout/credits-100]
+    set setup [browse GET /billing/save-method]
+    set body [dict get $purchase body]
+    regexp {name="order" value="(checkout_[A-Za-z0-9]+)"} $body -> id
+    set before [list [$stripe count payment_intents create] [$stripe count setup_intents create]]
+    set denied [browse POST /billing/submit [list order $id csrf incorrect]]
+    set response [browse POST /billing/submit [list order $id csrf $csrf]]
+    set guest [$router dispatch {method GET path /billing headers {}} {}]
+    list [dict get $billing statusCode] [dict get $setup statusCode] [string match {*data-billing="postal_code"*} $body] \
+        [string match {*data-billing="line1"*} $body] [string match {*sk_test*} $body] $before \
+        [dict get $denied statusCode] [dict get $response statusCode] [dict get $guest statusCode]
+} -cleanup stop_http -result {200 200 1 0 0 {0 0} 403 200 401}
+
+test billing-hide-plans {hiding recurring offers preserves one-time offers and direct plan checkout} -setup {
+    start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {billing_show_plans {BOOL false}}}]
+} -body {
+    set body [dict get [seed_billing_history] body]
+    list [string match {*/checkout/monthly*} $body] [string match {*/checkout/annual*} $body] \
+        [string match {*/checkout/credits-100*} $body] [dict get [browse GET /billing/checkout/monthly] statusCode]
+} -cleanup stop_http -result {0 0 1 200}
+
+test billing-catalog-refresh {a Stripe-backed catalog and grouped checkout use stored data on every GET} -setup {
+    start_http {catalog_file {}}
+    $stripe existing cus_catalog
+    $service link_customer $uid cus_catalog
+} -body {
+    set before [$stripe call_count]
+    set cold [browse GET /billing]
+    set coldGroup [::ttrek::web::payments::read_group $service $uid group_status membership]
+    set quiet [expr {$before == [$stripe call_count]}]
+    set synced [seed_billing_history]
+    set after [$stripe call_count]
+    set billing [browse GET /billing]
+    set checkout [browse GET /billing/checkout/monthly]
+    set savedGroup [::ttrek::web::payments::read_group $service $uid group_status membership]
+    list [dict get $coldGroup state] [dict get $savedGroup state] $quiet [string match {*/checkout/monthly*} [dict get $cold body]] \
+        [string match {*/checkout/monthly*} [dict get $synced body]] [expr {$after > $before}] \
+        [string match {*/checkout/monthly*} [dict get $billing body]] [dict get $checkout statusCode] \
+        [expr {[$stripe call_count] == $after}]
+} -cleanup stop_http -result {unavailable available 1 0 1 1 1 200 1}
+
+foreach {profile settings liveCounts} {
+    default  {}                                                               {1 0 1 0}
+    separate {billing_history_layout separate}                                {3 0 3 0}
+    receipt  {stripe_document_link_mode receipt billing_history_layout separate} {1 3 1 3}
+    disabled {stripe_document_link_mode off}                                  {0 0 0 0}
+} {
+    test billing-documents-$profile {only live customer history exposes the configured Stripe document links on either mount} -setup {
+        start_http $settings
+        set historyRouter [::tpathexp::router]
+        $service install_history $historyRouter
+        $stripe existing cus_documents
+        $service link_customer $uid cus_documents
+        set invoice {id in_paid number INV-001 customer cus_documents total 2900 currency usd status paid}
+        $stripe put invoices [dict replace $invoice hosted_invoice_url {https://invoice.stripe.com/i/paid?a=1&b=2}]
+        $stripe put invoices [dict replace $invoice id in_draft number INV-002 status draft]
+        $stripe put invoices [dict replace $invoice id in_bad hosted_invoice_url http://example.test/invalid-document]
+        $stripe put invoices [dict replace $invoice id in_other customer cus_other hosted_invoice_url https://invoice.stripe.com/i/foreign-document]
+        $stripe put invoice_payments {id inpay_paid invoice in_paid payment {type payment_intent payment_intent pi_paid}}
+        $stripe put invoice_payments {id inpay_foreign invoice in_other payment {type payment_intent payment_intent pi_foreign}}
+        set charge {id ch_paid payment_intent pi_paid customer cus_documents amount 2900 currency usd status succeeded receipt_url https://pay.stripe.com/receipts/paid}
+        $stripe put charges $charge
+        set payment {id pi_paid customer cus_documents amount 2900 currency usd status succeeded}
+        $stripe put payment_intents [dict replace $payment latest_charge $charge]
+        $stripe put payment_intents [dict replace $payment id pi_unexpanded latest_charge ch_paid]
+        $stripe put payment_intents [dict replace $payment id pi_foreign latest_charge [dict replace $charge customer cus_other receipt_url https://pay.stripe.com/receipts/foreign-document]]
+        $stripe card cus_documents pm_waiting
+        $stripe put payment_intents [dict replace $payment id pi_waiting status processing payment_method pm_waiting]
+    } -body {
+        set request [dict create method GET path /billing headers [dict create cookie $cookie host localhost:8080]]
+        set refresh [dict create method POST path /billing/refresh headers [dict create cookie $cookie host localhost:8080 \
+            origin http://localhost:8080 content-type application/x-www-form-urlencoded] body [::stripe::form [list csrf $csrf]]]
+        set counts {}
+        foreach mount [list $router $historyRouter] {
+            set before [$stripe call_count]
+            set initial [$mount dispatch $request {}]
+            set denied [$mount dispatch [dict replace $refresh body csrf=invalid] {}]
+            if {[string match {*action="/billing/refresh"*} [dict get $initial body]] || [dict get $denied statusCode] ni {404 405} ||
+                $before != [$stripe call_count]} {error "Billing GET or invalid refresh contacted Stripe"}
+        }
+        seed_billing_history
+        foreach live {1 0} {
+            if {!$live} {$stripe behavior offline}
+            foreach mount [list $router $historyRouter] {
+                set before [$stripe call_count]
+                set response [$mount dispatch $request {addr 127.0.0.1}]
+                if {$before != [$stripe call_count]} {error "Billing GET contacted Stripe"}
+                set body [dict get $response body]
+                if {[dict get $response statusCode] != 200 || [dict get $response headers cache-control] ne {private, no-store}} {
+                    error "Expected a private Billing page"
+                }
+                if {[regexp {foreign-document|invalid-document} $body]} {error "Unexpected document URL"}
+                if {![string match *INV-002* $body] || ![string match {*Visa •••• 4242*} $body]} {error "Missing history row"}
+                if {$profile eq "default"} {
+                    if {[string first {data-resource="transactions"} $body] >= 0} {error "Unexpected Transactions section"}
+                    foreach resource {payment_intents charges invoice_payments} {
+                        if {[$stripe count $resource list]} {error "Unexpected $resource lookup"}
+                    }
+                }
+                if {!$live && [regexp -all {action="/billing/document"} $body] != [lindex $liveCounts 0] + [lindex $liveCounts 1]} {
+                    error "Missing saved document actions"
+                }
+                lappend counts [list \
+                    [regexp -all {href="https://invoice\.stripe\.com/i/paid\?a=1&amp;b=2"} $body] \
+                    [regexp -all {href="https://pay\.stripe\.com/receipts/paid"} $body] \
+                    [regexp -all [expr {$profile eq "receipt" ? {>View invoice</a>} : {>view</a>}}] $body] [regexp -all {>View receipt</a>} $body]]
+            }
+        }
+        foreach resource {invoices charges payment_intents} {
+            foreach row [dict get [$service history $uid $resource] rows] {
+                if {[dict exists $row document_url]} {error "Cached private Stripe URL"}
+            }
+        }
+        set counts
+    } -cleanup {$historyRouter destroy; stop_http} -result [lrepeat 4 {0 0 0 0}]
+}
+
+test saved-invoice {a locally issued invoice opens on demand and a different buyer cannot resolve it} -setup start_http -body {
+    set order [dict get [$service order_checkout $uid 1200 usd] id]
+    $service submit $uid $order
+    set pi [dict get [lindex [dict get [$service history $uid payment_intents] rows] 0] id]
+    $stripe put payment_intents [dict replace [$stripe get payment_intents $pi] status succeeded amount_received 1200]
+    $service webhook {*}[delivery [$stripe get payment_intents $pi]]
+    set before [$stripe call_count]
+    set html [dict get [browse GET /billing] body]
+    regexp {name="record" value="(bill_[a-zA-Z0-9]+)"} $html -> record
+    set denied [browse POST /billing/document [list csrf wrong record $record]]
+    set otherUid [::ttrek::web::payments::new_id user]
+    set store [dict get $auth -store]
+    ::ttrek::web::user::insert $store web_user_users [dict create id $otherUid active 1 verified 1 \
+        email_key other email [::ttrek::web::user::seal $store other@example.com [list email $otherUid]] \
+        password unused mfa_secret {} last_step -1 revision 0 created_at 1]
+    set token [::ttrek::web::user::new_session $store auth $otherUid]
+    set otherCookie [lindex [split [dict get [::ttrek::web::user::set_cookie $auth {} $token] headers Set-Cookie] {;}] 0]
+    set foreign [$router dispatch [dict create method POST path /billing/document headers [dict create cookie $otherCookie \
+        host localhost:8080 origin http://localhost:8080 content-type application/x-www-form-urlencoded] \
+        body [::stripe::form [list csrf [::ttrek::web::user::csrf_token $auth $token] record $record]]] {}]
+    set quiet [expr {$before == [$stripe call_count]}]
+    set opened [browse POST /billing/document [list csrf $csrf record $record]]
+    list $quiet [dict get $denied statusCode] [dict get $foreign statusCode] [dict get $opened statusCode] \
+        [string match https://invoice.stripe.com/i/* [dict get $opened headers location]] \
+        [expr {[$stripe call_count] == $before + 1}]
+} -cleanup stop_http -result {1 403 404 303 1 1}
+
+test shared-page-layout {billing and checkout use the content block of the app base} -setup {
+    start_http [dict create templates [dict create layout-base.jinja {<nav>Shop</nav>{% block content %}{% endblock %}}]]
+} -body {
+    set billing [dict get [browse GET /billing] body]
+    set checkout [dict get [browse GET /billing/save-method] body]
+    list [string match {<nav>Shop</nav>*web-payments-billing*} $billing] \
+        [string match {<nav>Shop</nav>*action="/billing/submit"*} $checkout]
+} -cleanup stop_http -result {1 1}
+
+test mount-layout {body-only master, child overrides, escaped properties and assets follow the mount} -setup {
+    start_http [dict create prefix /pay title Shop properties {banner {S {A&B}} prefix {S bogus}} \
+        templates [dict create layout-page.html.jinja ignored banner.html.jinja {<aside>{{ banner }}</aside>}] \
+        master_template {<main data-brand="{{ brand }}">{% include "banner.html.jinja" %}{% block content %}<aside>Site content</aside>{% endblock %}{% block body %}{% endblock %}</main>}]
+} -body {
+    set id [dict get [$service order_checkout $uid 1200 usd] id]
+    set checks {}
+    set module [dict get [::ttrek::web::components::resolve stripe-js] module]
+    foreach path [list /pay /pay/save-method /pay/checkout/monthly /pay/orders/$id] {
+        set response [browse GET $path]
+        set html [dict get $response body]
+        lappend checks [expr {[dict get $response statusCode] == 200 &&
+            [string match {*<main data-brand="Shop"><aside>A&amp;B</aside>*} $html] &&
+            [string match {*<aside>Site content</aside>*} $html] &&
+            [regexp -all {href="/pay/assets/billing.css"} $html] == 1 &&
+            [string match {*src="/pay/assets/checkout.js"*} $html] == ($path ne "/pay") &&
+            [string match "*data-stripe-module=\"$module\"*" $html] == ($path ne "/pay") &&
+            ![string match {*src="https://js.stripe.com/*} $html] &&
+            [dict exists $response headers content-security-policy] &&
+            ($path eq "/pay" || [dict get $response headers cache-control] eq "private, no-store")}]
+    }
+    set recover [$service page billing {title {S Billing} prefix {S /pay} recover {BOOL 1}} $uid]
+    lappend checks [string match "*data-stripe-module=\"$module\"*" [dict get $recover body]]
+    set asset [browse GET $module]
+    lappend checks [expr {[dict get $asset statusCode] == 200 && [string length [dict get $asset body]] > 0}]
+} -cleanup stop_http -result {1 1 1 1 1 1}
+
+test mount-layout-isolation {two mounted services retain independent layouts} -setup {
+    start_http
+    set second [dict get [::ttrek::web::payments::mount $router [dict create prefix /second options [dict create -store [dict get $auth -store] -user $auth \
+        -secret_config [dict remove $keys aead_keyset mac_keyset] -config [dict create \
+        stripe_publishable_key pk_test_fixture catalog_file [file join $root examples catalog.json] \
+        master_template {<article>{% block body %}{% endblock %}</article>} assets_url /custom/assets/]]]] service]
+    use_fixture $second [TestStripe new]
+} -body {
+    set custom [dict get [browse GET /second/save-method] body]
+    set default [dict get [browse GET /billing/save-method] body]
+    list [string match {*<article>*href="/custom/assets/billing.css"*action="/second/submit"*} $custom] \
+        [string match {*<!doctype html>* · Billing</title>*href="/billing/assets/billing.css"*} $default]
+} -cleanup {$second destroy; stop_http} -result {1 1}
+
+test mount-layout-validation {invalid templates fail during mount unless validation is disabled} -setup start_http -body {
+    set invalid [dict create master_template {{% invalid %}}]
+    set options [dict merge $invalid {stripe_publishable_key pk_test_fixture}]
+    list [catch {::ttrek::web::payments::mount $router [dict create prefix /invalid options [dict create -store [dict get $auth -store] -user $auth \
+        -config $options -secret_config [dict remove $keys aead_keyset mac_keyset]]]}] \
+        [dict get [::ttrek::web::payments::prepare_templates [dict merge $invalid {validate_templates false}]] layout-page.html.jinja] \
+        [catch {::ttrek::web::payments::prepare_templates {validate_templates sometimes}}]
+} -cleanup stop_http -result {1 {{% invalid %}} 1}
+
+test mount-layout-renderer {renderer owns loading and receives the template name and typed context} -setup {
+    proc render_payment {label name json} {
+        foreach key {stripe_secret_key stripe_webhook_secret} {
+            if {[string first [dict get $::keys $key] $json] >= 0} {error "Private billing input reached a template"}
+        }
+        set view [::tjson::json_to_simple $json]
+        list $label $name [dict get $view prefix] [dict get $view title] [dict get $view assets] [dict get $view signed_in]
+    }
+    start_http [dict create template_renderer {render_payment host} master_template {{% invalid %}} \
+        properties {title {S ignored}}]
+} -body {
+    dict get [browse GET /billing] body
+} -cleanup {stop_http; rename render_payment {}} -result {host billing.html.jinja /billing Billing /billing/assets 1}
+
+test mount-private-inputs {a service cannot inherit a key from the process or accept credentials as public properties} -setup {
+    set saved [array get ::env STRIPE_SECRET_KEY]
+    set ::env(STRIPE_SECRET_KEY) sk_test_wrong_instance
+    start_http
+} -body {
+    set result {}
+    foreach options {
+        {}
+        {-secret_config {stripe_secret_key {   }}}
+        {-config {properties {stripe_secret_key PRIVATE_VALUE}}}
+        {-secret_config {unknown PRIVATE_VALUE}}
+    } {
+        catch {::ttrek::web::payments::prepare_mount -store [dict get $auth -store] {*}$options} message
+        lappend result $message
+    }
+    set result
+} -cleanup {
+    stop_http
+    unset ::env(STRIPE_SECRET_KEY)
+    array set ::env $saved
+} -result [list {ttrek-web-payments requires -secret_config stripe_secret_key} \
+    {ttrek-web-payments requires -secret_config stripe_secret_key} {Private mount inputs belong in -secret_config} \
+    {Undeclared secret input for ttrek-web-payments}]
+
+test reserved-checkout {browser opens the existing buyer-scoped frozen quote} -setup start_http -body {
+    set id [dict get [$service order_checkout $uid 42000 usd] id]
+    set other [dict get [$service order_checkout another-buyer 100 eur] id]
+    set response [browse GET /billing/orders/$id]
+    set body [dict get $response body]
+    set submitted [browse POST /billing/submit [list order $id csrf $csrf]]
+    set step [::tjson::json_to_simple [dict get $submitted body]]
+    set intent [$stripe get payment_intents [string range [dict get $step client_secret] 7 end]]
+    dict set intent status succeeded
+    $service webhook {*}[delivery $intent]
+    list [dict get $response statusCode] [string match {*data-amount="42000"*} $body] \
+        [string match "*name=\"order\" value=\"$id\"*" $body] [dict get [browse GET /billing/orders/$other] statusCode] \
+        [dict get $submitted statusCode] [$service payment_status $uid $id]
+} -cleanup stop_http -result {200 1 1 404 200 succeeded}
+
+foreach {profile config expected} {
+    default {} {postal_code}
+    full {checkout_fields full} {name line1 line2 city state postal_code country}
+    custom {custom_fields {email phone country}} {email phone country}
+} {
+    test http-$profile {render the configured fields in order on both forms} -setup [list start_http $config] -body {
+        set actual {}
+        foreach path {/billing/save-method /billing/checkout/credits-100} {
+            set body [dict get [browse GET $path] body]
+            set values {}
+            foreach {match field} [regexp -all -inline {data-billing="([a-z0-9_]+)"} $body] {lappend values $field}
+            lappend actual $values
+        }
+        set actual
+    } -cleanup stop_http -result [list $expected $expected]
+}
+
+foreach {setting config wallet} {default {} never allowed {disable_stripe_link false} auto} {
+    test http-link-$setting {checkout and save-card forms carry the mount's Link setting} -setup [list start_http $config] -body {
+        set values {}
+        foreach path {/billing/checkout/credits-100 /billing/save-method /billing/checkout/monthly} {
+            set body [dict get [browse GET $path] body]
+            regexp {data-link-wallet="([^"]+)"} $body -> value
+            lappend values $value
+        }
+        set values
+    } -cleanup stop_http -result [lrepeat 3 $wallet]
+}
+
+foreach {profile config expected} {
+    default {} {card google_pay apple_pay}
+    custom {allowed_payment_methods {card apple_pay}} {card apple_pay}
+} {
+    test http-methods-$profile {checkout renders the mount's payment methods} -setup [list start_http $config] -body {
+        set body [dict get [browse GET /billing/checkout/credits-100] body]
+        regexp {data-allowed-payment-methods="([^"]+)"} $body -> methods
+        set methods
+    } -cleanup stop_http -result $expected
+}
+
+test http-webhook {malformed webhook has a bounded response without login or CSRF} -setup start_http -body {
+    set result [$router dispatch {method POST path /billing/webhook headers {stripe-signature nope} body {}} {}]
+    list [dict get $result statusCode] [dict get $result body]
+} -cleanup stop_http -result {400 {Invalid webhook delivery.}}
+
+test http-form-validation {browser actions enforce their operation schemas after CSRF verification} -setup start_http -body {
+    set statuses {}
+    foreach {path fields} {
+        submit {}
+        submit {order invalid}
+        cancel {subscription sub_fixture mode unknown}
+        reload/confirm {unexpected field}
+        auto-reload {consent yes minimum 1}
+        auto-reload {enabled 0 consent yes}
+        auto-reload {enabled 0}
+        reload/confirm {}
+    } {
+        lappend statuses [dict get [browse POST /billing/$path [list csrf $csrf {*}$fields]] statusCode]
+    }
+    set statuses
+} -cleanup stop_http -result {400 400 400 400 400 400 303 404}
+
+# Deliver a signed Stripe card snapshot through the real webhook handler.
+proc deliver_card {owner method {allow always}} {
+    set setup [dict get [$::service checkout $owner] id]
+    $::service submit $owner $setup
+    set customer [dict get [$::stripe create_params $setup] customer]
+    $::stripe card $customer $method $allow
+    set data [dict create id [list S $method] object {S payment_method} type {S card} \
+        customer [list S $customer] allow_redisplay [list S $allow] \
+        card {M {brand {S visa} last4 {S 4242} exp_month {N 2} exp_year {N 2032}}}]
+    $::service webhook {*}[signed_delivery $data evt_$method payment_method.attached]
+    return $customer
+}
+
+test billing-card-expiry-month {only a redisplayable card expiring this month has an edit form} -setup {
+    start_http
+    $stripe existing cus_expiry
+    $service link_customer $uid cus_expiry
+    set now [clock seconds]
+    foreach {method offset allow} {
+        pm_due 0 always pm_expired -1 always pm_future 1 always pm_next_year 12 always pm_limited 0 limited
+    } {
+        set date [clock add $now $offset months -gmt 1]
+        lassign [clock format $date -gmt 1 -format {%N %Y}] month year
+        $stripe card cus_expiry $method $allow $month $year
+    }
+    foreach row [dict get [$service history $uid payment_methods] rows] {
+        if {[dict get $row id] eq "pm_due"} {set dueCard [dict get $row saved_card]}
+    }
+} -body {
+    set body [dict get [browse GET /billing] body]
+    list [regexp -all {action="/billing/card-expiry"} $body] [string match "*name=\"saved_card\" value=\"$dueCard\"*" $body]
+} -cleanup stop_http -result {1 1}
+
+test saved-card-expiry {the buyer edits an owned card without creating a setup intent} -setup {
+    start_http
+    deliver_card $uid pm_edit
+    set card [dict get [lindex [$service saved_cards $uid] 0] id]
+    set form [list saved_card $card exp_month 08 exp_year 2099 csrf $csrf]
+    set setups [$stripe count setup_intents create]
+} -body {
+    set forbidden [browse POST /billing/card-expiry [dict replace $form csrf wrong]]
+    set expired [browse POST /billing/card-expiry [dict replace $form exp_year 2000]]
+    catch {$service update_card_expiry another_user $card 8 2099} msg other
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read [list $service]]
+    catch {{*}$read update_card_expiry $card 8 2099} msg denied
+    set updated [browse POST /billing/card-expiry $form]
+    set saved [lindex [$service saved_cards $uid] 0]
+    list [dict get $forbidden statusCode] \
+        [dict get $expired statusCode] [dict get $other -errorcode] [dict get $denied -errorcode] \
+        [dict get $updated statusCode] [dict get $saved exp_month] [dict get $saved exp_year] \
+        [string match {*Expires 08/2099*} [dict get [browse GET /billing] body]] \
+        [$stripe count payment_methods update] [expr {$setups == [$stripe count setup_intents create]}]
+} -cleanup stop_http -result {403 422 {WEB PAYMENTS 404} {TTREK DATA 403} 303 8 2099 1 1 1}
+
+test http-reload-consent {the safe form supplies the exact inputs accepted by the native consent route} -setup {
+    start_http [::ttrek::web::core::mount_settings ttrek-web-payments {M {auto_reload_enabled {BOOL true}}}]
+    deliver_card $uid pm_fixture
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]]
+} -body {
+    set before [$stripe call_count]
+    set form [{*}$read reload_form]
+    set pack [dict get [lindex [dict get $form packs] 0] reload_pack]
+    set method [dict get [lindex [dict get $form cards] 0] id]
+    set quiet [expr {[$stripe call_count] == $before}]
+    set action [dict get $form action]
+    set fields [list csrf $csrf consent yes minimum 10 pack $pack method $method]
+    set stale [browse POST $action [dict replace $fields pack credits-100~[string repeat 0 64]]]
+    set ok [browse POST $action $fields]
+    set enabled [dict get [{*}$read reload_form] enabled]
+    set disable [browse POST $action [list csrf $csrf enabled 0]]
+    list $quiet [dict get $form automatic] $method [dict get $stale statusCode] [dict get $ok statusCode] \
+        $enabled [dict get $disable statusCode] [dict get [{*}$read reload_form] enabled]
+} -cleanup stop_http -result {1 true pm_fixture 409 303 1 303 0}
+
+test safe-catalog-and-setup {reserve and reopen every type through the safe command with zero Stripe calls} -setup {
+    start_http
+    # Bind the buyer exactly as a signed-in host does.
+    proc reserve_for_buyer {service uid operation args} {$service $operation $uid {*}$args}
+    set write [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} true [list reserve_for_buyer $service $uid]]
+    set read [list ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]]
+    set before [$stripe call_count]
+} -body {
+    set result {}
+    foreach operation {{offer_checkout credits-100} {offer_checkout monthly} setup_checkout} {
+        set quote [{*}$write {*}$operation]
+        set flow [{*}$read checkout_details [dict get $quote id]]
+        if {[dict get $flow publishable_key] ne "pk_test_fixture"} {error "Missing publishable key"}
+        set page [browse GET [dict get $quote checkout_url]]
+        lappend result [dict get $flow mode] [dict get $flow title] [dict get $page statusCode]
+    }
+    foreach {command expected} [list [list {*}$read setup_checkout] 403 [list {*}$write setup_checkout extra] 422 \
+            [list {*}$write offer_checkout missing] 404 [list {*}$write offer_checkout {}] 422 [list {*}$read reload_form extra] 422] {
+        catch {{*}$command} reason opts
+        if {[lindex [dict get $opts -errorcode] end] != $expected} {error $reason}
+    }
+    lappend result [dict get $flow terms usage] [expr {[$stripe call_count] == $before}]
+} -cleanup {rename reserve_for_buyer {}; stop_http} -result {payment {100 credits} 200 subscription {Monthly membership} 200 setup {Save a payment method} 200 off_session 1}
+
+foreach {usage expected} {off_session off_session on_session {}} {
+    test checkout-save-$usage {one-time checkout advertises the same reuse policy it sends to Stripe} -setup [list start_http [dict create stripe_usage $usage]] -body {
+        foreach path [list /billing/orders/[dict get [$service order_checkout $uid 2300 usd] id] /billing/checkout/credits-100] {
+            set html [dict get [browse GET $path] body]
+            regexp {name="order" value="([^"]+)"} $html -> order
+            if {[string match {*data-setup-future-usage="off_session"*} $html] != ($expected ne "")} {error "wrong rendered policy"}
+            $service submit $uid $order
+            if {[dict getdef [$stripe create_params $order] setup_future_usage {}] ne $expected} {error "wrong intent policy"}
+        }
+    } -cleanup stop_http -result {}
+}
+
+test setup-reconciles-card {successful setup populates checkout without an attachment event or billing visit} -setup start_http -body {
+    set order [dict get [$service checkout $uid] id]
+    set step [$service submit $uid $order]
+    set customer [dict get [$stripe create_params $order] customer]
+    $stripe card $customer pm_saved
+    set event [dict create id [list S [string range [dict get $step client_secret] 7 end]] object {S setup_intent} \
+        customer [list S $customer] payment_method {S pm_saved} metadata [list M [dict create web_payments_order [list S $order]]]]
+    set delivery [signed_delivery $event evt_setup setup_intent.succeeded]
+    $service webhook {*}$delivery
+    $service webhook {*}$delivery
+    set html [dict get [browse GET /billing/checkout/credits-100] body]
+    list [regexp -all {value="bill_[A-Za-z0-9]+"} $html] [$stripe count customers retrieve_payment_method]
+} -cleanup stop_http -result {1 1}
+
+test checkout-local {attached card is offered by local ID and used on the intent or subscription} -setup {
+    start_http {request_three_d_secure true}
+} -body {
+    set customer [deliver_card $uid pm_owned]
+    deliver_card $uid pm_hidden limited
+    deliver_card other pm_other
+    set result {}
+    foreach path [list /billing/orders/[dict get [$service order_checkout $uid 2300 usd] id] /billing/checkout/monthly] {
+        set html [dict get [browse GET $path] body]
+        set methods [regexp -all -inline {value="(bill_[A-Za-z0-9]+)"} $html]
+        lassign $methods match card
+        regexp {name="order" value="([^"]+)"} $html -> id
+        set request [list csrf $csrf order $id saved_card $card]
+        set step [::tjson::json_to_simple [dict get [browse POST /billing/submit $request] body]]
+        set params [$stripe create_params $id]
+        if {[dict getdef $params {payment_method_options[card][request_three_d_secure]} \
+            [dict getdef $params {payment_settings[payment_method_options][card][request_three_d_secure]} {}]] ne "challenge"} {
+            error "Saved card checkout did not request 3D Secure"
+        }
+        lappend result [llength $methods] [string match {*Visa*4242*} $html] [string match {*pm_owned*} $html] \
+            [dict get $step payment_method] [dict getdef $params payment_method [dict getdef $params default_payment_method ""]] \
+            [dict get [browse POST /billing/submit $request] statusCode]
+    }
+    lappend result [$stripe count customer_sessions create] [$stripe count payment_methods list] \
+        [$stripe count payment_intents create] [$stripe count subscriptions create]
+} -cleanup stop_http -result {2 1 0 pm_owned pm_owned 200 2 1 0 pm_owned pm_owned 200 0 0 1 1}
+
+test subscription-card-policy {the default picker and submission still require explicit redisplay eligibility} -setup start_http -body {
+    deliver_card $uid pm_old unspecified
+    set card [dict get [lindex [dict get [$service billing_summary $uid] sections payment_methods rows] 0] saved_card]
+    set html [dict get [browse GET /billing/checkout/monthly] body]
+    regexp {name="order" value="([^"]+)"} $html -> order
+    set submit [browse POST /billing/submit [list csrf $csrf order $order saved_card $card]]
+    list [string match {*name="saved_card"*} $html] [dict get $submit statusCode] [$stripe count subscriptions create]
+} -cleanup stop_http -result {0 404 0}
+
+test checkout-card-ownership {saved cards require local ownership and current Stripe eligibility} -setup start_http -body {
+    set customer [deliver_card $uid pm_owned]
+    set order [dict get [$service order_checkout $uid 2300 usd] id]
+    set other [dict get [$service order_checkout other 2300 usd] id]
+    regexp {value="(bill_[A-Za-z0-9]+)"} [dict get [browse GET /billing/orders/$order] body] -> card
+    catch {$service submit other $other $card} msg opts
+    set ownership [dict get $opts -errorcode]
+    set setup [dict get [$service checkout $uid] id]
+    set setupCode [dict get [browse POST /billing/submit [list csrf $csrf order $setup saved_card $card]] statusCode]
+    $stripe card $customer pm_owned unspecified
+    set consent [dict get [browse POST /billing/submit [list csrf $csrf order $order saved_card $card]] statusCode]
+    $service webhook {*}[signed_delivery {id {S pm_owned} object {S payment_method} customer {N null}} evt_detach payment_method.detached]
+    set page [dict get [browse GET /billing/orders/$order] body]
+    list $ownership $setupCode $consent [string match {*name="saved_card"*} $page] \
+        [dict get [browse POST /billing/submit [list csrf $csrf order $order saved_card $card]] statusCode] [$stripe count payment_intents create]
+} -cleanup stop_http -result {{WEB PAYMENTS 404} 400 409 0 404 0}
+
+test local-card-retry {an interrupted create replays the initial choice and a bound intent permits another card} -setup start_http -body {
+    deliver_card $uid pm_first
+    deliver_card $uid pm_second
+    set id [dict get [$service order_checkout $uid 2300 usd] id]
+    set html [dict get [browse GET /billing/orders/$id] body]
+    lassign [regexp -all -inline {value="(bill_[A-Za-z0-9]+)"} $html] match first match second
+    set initial [$service submit $uid $id $first]
+    set update [::tpersist::db_values [::tpersist::db_update wp_orders] [dict create remote [::tpersist::db_null]] -expressions]
+    ::tpersist::db_execute $httpDb [::tpersist::db_where $update -expr {id=:id}] -params [dict create id $id]
+    catch {$service submit $uid $id $second} msg opts
+    # The reconciliation worker knows the checkout ID alone.
+    set replay [$service submit $uid $id]
+    set replacement [$service submit $uid $id $second]
+    set newCard [$service submit $uid $id]
+    list [dict get $opts -errorcode] [expr {$initial eq $replay}] \
+        [expr {[dict get $initial client_secret] eq [dict get $replacement client_secret]}] \
+        [expr {[dict get $initial payment_method] ne [dict get $replacement payment_method]}] \
+        [dict exists $newCard payment_method] [$stripe count payment_intents create]
+} -cleanup stop_http -result {{WEB PAYMENTS 409} 1 1 1 0 2}
+
+test billing-empty {both mounts omit unused history sections and prefix the support ID for display} -setup {
+    start_http
+    set historyRouter [::tpathexp::router]
+    $service install_history $historyRouter
+} -body {
+    set result {}
+    foreach mount [list $router $historyRouter] {
+        set html [dict get [$mount dispatch [dict create method GET path /billing headers [dict create cookie $cookie host localhost:8080]] {}] body]
+        regexp {<strong>#<ttrek-copy-id>(ACCT-[0-9-]+)</ttrek-copy-id></strong>} $html -> ref
+        lappend result [dict get [$service support_lookup $ref] resource] [regexp {data-resource=|None yet} $html]
+    }
+    set result
+} -cleanup {$historyRouter destroy; stop_http} -result {account 0 account 0}
+
+foreach layout {hidden separate} {
+    test billing-refunds-$layout {each refund appears once with its status, date and amount, also offline} -setup {
+        start_http [list billing_history_layout $layout stripe_document_link_mode receipt]
+        $stripe existing cus_refunds
+        $service link_customer $uid cus_refunds
+        set charge {id ch_settled customer cus_refunds payment_intent pi_settled amount 2500 currency usd status succeeded
+            payment_method_details {type card card {brand visa last4 6789}}}
+        set refund {id re_partial charge ch_settled created 1704067200 amount 500 currency usd status succeeded}
+        $stripe put refunds $refund
+        $stripe put refunds [dict replace $refund id re_pending status pending amount 400]
+        $stripe put refunds [dict replace $refund id re_other charge ch_other amount 9943]
+        dict set charge refunds [dict create data [list $refund] has_more 1]
+        $stripe put charges $charge
+        $stripe put payment_intents [dict create id pi_settled status succeeded customer cus_refunds amount 2500 currency usd latest_charge $charge]
+    } -body {
+        foreach live {true false} {
+            if {$live} {set page [seed_billing_history]} else {set page [browse GET /billing]}
+            set html [dict get $page body]
+            set sections [lmap {attr name} [regexp -all -inline {data-resource="([a-z_]+)"} $html] {set name}]
+            if {$layout eq "hidden"} {
+                if {$sections ne {} || [$stripe count charges list] || [$stripe count payment_intents list] || [$stripe count refunds list]} {
+                    error "Hidden history was displayed or fetched"
+                }
+                continue
+            }
+            if {$sections ne {payment_intents charges refunds}} {error "unexpected visible sections: $sections"}
+            foreach value {{USD 5\.00} {USD 4\.00} Refunds} {
+                if {[regexp -all -- $value $html] != 1} {error "expected exactly one $value"}
+            }
+            if {[string first {USD 99.43} $html] != -1} {error "foreign refund"}
+            if {![string match *pending* $html] || ![string match *2024-01-01* $html]} {error "missing refund details"}
+        }
+        return ok
+    } -cleanup stop_http -result ok
+}
+
+test webhook-scope {only a verified webhook can project its bound event, including on retry} -setup {
+    start_http {} -webhook_handler {
+        if {[dict get $event id] eq "evt_skip"} {return}
+        if {[dict get $event id] eq "evt_fail"} {payments record_event; error "listener failed"}
+        set event {id forged type charge.refunded}
+        foreach command {{payments billing_summary} {payments refresh} {payments order_checkout 1 usd}} {
+            catch $command message opts
+            if {[dict get $opts -errorcode] ne {TTREK DATA 403}} {error "unexpected webhook permission"}
+        }
+        catch {payments record_event $event} message opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 422}} {error "accepted event argument"}
+        payments record_event
+        payments record_event
+    }
+    $stripe existing cus_scope
+    $service link_customer $uid cus_scope
+    set card {id {S pm_scope} object {S payment_method} customer {S cus_scope} type {S card} allow_redisplay {S always}
+        card {M {brand {S visa} last4 {S 1234} exp_month {N 11} exp_year {N 2034}}}}
+    set now [clock seconds]
+    set child [interp create -safe]
+} -body {
+    set before [$stripe call_count]
+    foreach access {false account_read true catalog_admin {access true checkout_actions {checkout_submit checkout_recover}}} {
+        interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} $access {error unexpected}
+        catch {$child eval {payments record_event}} msg opts
+        if {[dict get $opts -errorcode] ne {TTREK DATA 403}} {error "record_event available to $access"}
+    }
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read {error unexpected}
+    foreach {command expected} {
+        {payments history charges} 403 {payments refresh} 403 {payments billing_summary another} 422
+        {payments saved_cards another} 422 {payments group_status monthly true} 422
+    } {
+        catch {$child eval $command} message opts
+        if {[dict get $opts -errorcode] ne [list TTREK DATA $expected]} {error "unexpected access for $command"}
+    }
+    foreach id {evt_skip evt_fail} {
+        if {![catch {$service webhook {*}[signed_delivery $card $id payment_method.attached]}]} {error "acknowledged incomplete listener"}
+    }
+    set delivery [signed_delivery $card evt_attached payment_method.attached $now]
+    lassign $delivery bytes signature
+    set headers [dict create stripe-signature $signature]
+    set req [dict create method POST path /billing/webhook headers $headers rawBody $bytes]
+    set bad [$router dispatch [dict replace $req rawBody "$bytes "] {}]
+    lassign [signed_delivery $card evt_live payment_method.attached $now 1] liveBytes liveSignature
+    set wrongMode [$router dispatch [dict replace $req rawBody $liveBytes headers [list stripe-signature $liveSignature]] {}]
+    if {[dict get $bad statusCode] != 400 || [dict get $wrongMode statusCode] != 400 || [$service saved_cards $uid] ne {}} {
+        error "unverified or failed event changed billing"
+    }
+    foreach attempt {initial retry} {
+        if {[dict get [$router dispatch $req {}] statusCode] != 200} {error "delivery failed"}
+    }
+    interp alias $child payments {} ::ttrek::web::payments::safe_interp_payments /billing {expr true} account_read \
+        [list ::ttrek::web::payments::read_account $service $uid]
+    set before [$stripe call_count]
+    set cards [$child eval {payments saved_cards}]
+    set saved [lindex $cards 0]
+    set summary [$child eval {payments billing_summary history_only}]
+    set order [dict get [$service order_checkout $uid 1200 eur] id]
+    set other [dict get [$service order_checkout another 400 usd] id]
+    catch {$child eval [list payments checkout_details $other]} msg foreign
+    set terms [dict get [$child eval [list payments checkout_details $order]] terms]
+    set html [dict get [browse GET /billing] body]
+    set result [list [llength $cards] [dict get $saved last4] [regexp {^bill_} [dict get $saved id]] \
+        [dict get [lindex [dict get $summary sections payment_methods rows] 0] brand] [string match {*1234*} $html] \
+        [dict exists [$child eval {payments catalog}] credits-100] [dict get $terms amount] [dict get $foreign -errorcode]]
+    $service webhook {*}[signed_delivery {id {S pm_scope} object {S payment_method} customer {N null}} evt_detached payment_method.detached $now]
+    $service webhook {*}[signed_delivery $card evt_stale payment_method.updated [expr {$now-1}]]
+    lappend result [$child eval {payments saved_cards}] [expr {[$stripe call_count] == $before}] \
+        [llength [::tpersist::_raw $httpDb {SELECT id FROM wp_events}]]
+} -cleanup {interp delete $child; stop_http} -result {1 1234 1 visa 1 1 1200 {WEB PAYMENTS 404} {} 1 3}

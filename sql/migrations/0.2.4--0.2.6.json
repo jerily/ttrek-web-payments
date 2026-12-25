@@ -1,0 +1,9 @@
+{
+  "format": "ttrek-package-migration/1",
+  "package": "ttrek-web-payments",
+  "from": "0.2.4",
+  "to": "0.2.6",
+  "summary": "Existing checkouts keep their current card verification settings. When 3D Secure is enabled, buyers may need to verify their card at checkout. Renewals use automatic checks.",
+  "access": "",
+  "operations": []
+}

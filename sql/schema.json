@@ -1,0 +1,487 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "wp_subscription_groups",
+      "columns": {
+        "id": {"type":"varchar","length":255,"primary_key":true},
+        "tenant": {"type":"varchar","length":255,"not_null":true},
+        "account": {"type":"varchar","length":255,"not_null":true},
+        "group_key": {"type":"varchar","length":128,"not_null":true}
+      },
+      "indexes": [{"name":"wp_group_account","columns":["tenant","account","group_key"],"unique":true}]
+    },
+    {
+      "name": "wp_subscription_switches",
+      "columns": {
+        "id": {"type":"varchar","length":255,"primary_key":true},
+        "tenant": {"type":"varchar","length":255,"not_null":true},
+        "source_tag": {"type":"varchar","length":128,"not_null":true},
+        "choice": {"type":"varchar","length":128,"not_null":true},
+        "mode": {"type":"varchar","length":16,"not_null":true},
+        "schedule": {"type":"varchar","length":255},
+        "effective": {"type":"bigint","not_null":true},
+        "label": {"type":"text","not_null":true},
+        "confirmed": {"type":"integer","not_null":true,"default":0},
+        "created_at": {"type":"bigint","not_null":true}
+      },
+      "indexes": [
+        {"name":"wp_switch_source","columns":["tenant","source_tag"],"unique":true},
+        {"name":"wp_switch_schedule","columns":["tenant","schedule"]}
+      ]
+    },
+    {
+      "name": "wp_accounts",
+      "columns": {
+        "support_id": {"type":"varchar","length":16,"not_null":true,"unique":true},
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "uid": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "customer": {
+          "type": "text"
+        },
+        "group_summary": {"type":"text"},
+        "customer_since": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        },
+        "balance": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        },
+        "enabled": {
+          "type": "integer",
+          "not_null": true,
+          "default": 0
+        },
+        "minimum": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        },
+        "consent": {
+          "type": "varchar",
+          "length": 64,
+          "not_null": true,
+          "default": ""
+        },
+        "offer": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true,
+          "default": ""
+        },
+        "reload_id": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true,
+          "default": ""
+        },
+        "notice": {
+          "type": "varchar",
+          "length": 1024,
+          "not_null": true,
+          "default": ""
+        },
+        "armed": {
+          "type": "integer",
+          "not_null": true,
+          "default": 1
+        },
+        "customer_tag": {
+          "type": "varchar",
+          "length": 255
+        },
+        "revision": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_accounts_1",
+          "columns": [
+            "tenant",
+            "uid"
+          ],
+          "unique": true
+        },
+        {
+          "name": "wp_accounts_2",
+          "columns": [
+            "tenant",
+            "customer_tag"
+          ],
+          "unique": true
+        },
+        {
+          "name": "wp_accounts_3",
+          "columns": [
+            "tenant",
+            "enabled",
+            "reload_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wp_consents",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "account": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "method": {
+          "type": "text",
+          "not_null": true
+        },
+        "offer": {
+          "type": "text",
+          "not_null": true
+        },
+        "quote": {
+          "type": "text",
+          "not_null": true
+        },
+        "minimum": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "accepted_at": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "revoked_at": {
+          "type": "bigint"
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_consents_1",
+          "columns": [
+            "tenant",
+            "account"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wp_orders",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "account": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "kind": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "offer": {
+          "type": "text",
+          "not_null": true
+        },
+        "quote": {
+          "type": "text",
+          "not_null": true
+        },
+        "status": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "checkout_title": {"type":"text"},
+        "invoice_description": {"type":"text"},
+        "invoice_id": {"type":"varchar","length":255},
+        "invoice_started_at": {"type":"bigint","not_null":true,"default":0},
+        "invoice_issued": {"type":"integer","not_null":true,"default":0},
+        "remote": {
+          "type": "varchar",
+          "length": 255
+        },
+        "consent": {
+          "type": "varchar",
+          "length": 64,
+          "not_null": true,
+          "default": ""
+        },
+        "method": {
+          "type": "varchar",
+          "length": 4096,
+          "not_null": true,
+          "default": ""
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "sent_at": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        },
+        "lease_until": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        },
+        "claim": {
+          "type": "varchar",
+          "length": 64,
+          "not_null": true,
+          "default": ""
+        },
+        "revision": {
+          "type": "bigint",
+          "not_null": true,
+          "default": 0
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_orders_1",
+          "columns": [
+            "tenant",
+            "remote"
+          ],
+          "unique": true
+        },
+        {
+          "name": "wp_orders_2",
+          "columns": [
+            "tenant",
+            "account"
+          ]
+        },
+        {
+          "name": "wp_orders_3",
+          "columns": [
+            "tenant",
+            "kind",
+            "status",
+            "lease_until"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wp_ledger",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "account": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "reference": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "delta": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_ledger_1",
+          "columns": [
+            "tenant",
+            "reference"
+          ],
+          "unique": true
+        },
+        {
+          "name": "wp_ledger_2",
+          "columns": [
+            "tenant",
+            "account"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wp_events",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "external_id": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "event_type": {
+          "type": "text",
+          "not_null": true
+        },
+        "received_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_events_1",
+          "columns": [
+            "tenant",
+            "external_id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "wp_billing",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true,
+          "not_null": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "account": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "resource": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "external_id": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true
+        },
+        "summary": {
+          "type": "text",
+          "not_null": true
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "removed": {"type":"integer","not_null":true,"default":0},
+        "is_transaction": {"type":"integer","not_null":true,"default":0},
+        "seen_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "indexes": [
+        {
+          "name": "wp_billing_1",
+          "columns": [
+            "tenant",
+            "resource",
+            "external_id"
+          ],
+          "unique": true
+        },
+        {
+          "name": "wp_billing_transactions",
+          "columns": ["tenant", "account", "is_transaction", "created_at"]
+        },
+        {
+          "name": "wp_billing_2",
+          "columns": [
+            "tenant",
+            "account",
+            "resource",
+            "created_at"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wp_catalog",
+      "columns": {
+        "id": {
+          "type": "varchar",
+          "length": 255,
+          "primary_key": true
+        },
+        "tenant": {
+          "type": "varchar",
+          "length": 255,
+          "not_null": true,
+          "unique": true
+        },
+        "offers": {
+          "type": "text",
+          "not_null": true
+        }
+      }
+    }
+  ]
+}
